@@ -380,6 +380,7 @@ struct PanelEntry {
 
 pub struct PanelButtons {
     dock: Entity<Dock>,
+    vertical: bool,
     _settings_subscription: Subscription,
 }
 
@@ -1338,11 +1339,6 @@ impl Render for Dock {
                     Axis::Horizontal => this.w_full().h_full().flex_row(),
                     Axis::Vertical => this.h_full().w_full().flex_col(),
                 })
-                .map(|this| match self.position() {
-                    DockPosition::Left => this.border_r_1(),
-                    DockPosition::Right => this.border_l_1(),
-                    DockPosition::Bottom => this.border_t_1(),
-                })
                 .child(
                     div()
                         .map(|this| match self.position().axis() {
@@ -1374,8 +1370,14 @@ impl PanelButtons {
         let settings_subscription = cx.observe_global::<SettingsStore>(|_, cx| cx.notify());
         Self {
             dock,
+            vertical: false,
             _settings_subscription: settings_subscription,
         }
+    }
+
+    pub fn vertical(mut self) -> Self {
+        self.vertical = true;
+        self
     }
 }
 
@@ -1555,6 +1557,14 @@ impl Render for PanelButtons {
             })
             .collect();
 
+        if self.vertical {
+            return v_flex()
+                .gap_1p5()
+                .items_center()
+                .children(buttons)
+                .into_any_element();
+        }
+
         if dock_position == DockPosition::Right {
             buttons.reverse();
         }
@@ -1573,6 +1583,7 @@ impl Render for PanelButtons {
             .when(has_buttons && dock.position == DockPosition::Left, |this| {
                 this.child(Divider::vertical().color(DividerColor::Border))
             })
+            .into_any_element()
     }
 }
 

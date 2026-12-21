@@ -143,6 +143,9 @@ enum IconSource {
     External(Arc<Path>),
     /// An SVG not embedded in the Zed binary.
     ExternalSvg(SharedString),
+    /// A polychrome image bundled with the application assets, such as an icon from the
+    /// bundled icon themes.
+    EmbeddedImage(SharedString),
 }
 
 #[derive(Clone, IntoElement, RegisterComponent)]
@@ -174,6 +177,8 @@ impl Icon {
         let path = path.into();
         let source = if path.starts_with("icons/") {
             IconSource::Embedded(path)
+        } else if path.starts_with("icon_themes/") {
+            IconSource::EmbeddedImage(path.replace('\\', "/").into())
         } else {
             IconSource::External(Arc::from(PathBuf::from(path.as_ref())))
         };
@@ -251,6 +256,13 @@ impl RenderOnce for Icon {
         let svg = match self.source {
             IconSource::Embedded(path) => svg().path(path),
             IconSource::ExternalSvg(path) => svg().external_path(path),
+            IconSource::EmbeddedImage(path) => {
+                return img(path)
+                    .size(self.size)
+                    .flex_none()
+                    .text_color(color)
+                    .into_any_element();
+            }
             IconSource::External(path) => {
                 return img(path)
                     .size(self.size)

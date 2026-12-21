@@ -1397,6 +1397,8 @@ impl Render for TerminalView {
             .id("terminal-view")
             .size_full()
             .relative()
+            .pl(px(8.))
+            .pt(px(4.))
             .track_focus(&self.focus_handle(cx))
             .key_context(self.dispatch_context(cx))
             .on_action(cx.listener(TerminalView::send_text))
@@ -1535,7 +1537,13 @@ impl Item for TerminalView {
             .as_ref()
             .filter(|title| !title.trim().is_empty())
             .cloned()
-            .unwrap_or_else(|| terminal.title(true));
+            .unwrap_or_else(|| {
+                if terminal.task().is_none() {
+                    "Local".to_string()
+                } else {
+                    terminal.title(true)
+                }
+            });
 
         let (icon, icon_color, rerun_button) = match terminal.task() {
             Some(terminal_task) => match &terminal_task.status {
@@ -1637,6 +1645,9 @@ impl Item for TerminalView {
             return custom_title.clone().into();
         }
         let terminal = self.terminal().read(cx);
+        if terminal.task().is_none() {
+            return "Local".into();
+        }
         terminal.title(detail == 0).into()
     }
 
@@ -1725,7 +1736,6 @@ impl Item for TerminalView {
                                 let new_pane = terminal_panel::new_terminal_pane(
                                     workspace, project, is_zoomed, window, cx,
                                 );
-                                terminal_panel.apply_tab_bar_buttons(&new_pane, cx);
                                 terminal_panel
                                     .center
                                     .split(&this_pane, &new_pane, split_direction);

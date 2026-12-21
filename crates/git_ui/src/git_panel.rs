@@ -7204,7 +7204,7 @@ impl GitPanel {
         } else if self.has_staged_changes() {
             "Commit"
         } else {
-            "Commit Tracked"
+            "Commit"
         }
     }
 
@@ -7906,17 +7906,13 @@ impl GitPanel {
             h_flex()
                 .cursor_pointer()
                 .id(id)
-                .h_full()
-                .py_1()
+                .h(px(26.))
+                .my_1()
+                .px_3()
                 .gap_1()
-                .flex_1()
-                .justify_center()
+                .rounded(px(6.))
                 .hover(|s| s.bg(cx.theme().colors().element_hover))
-                .border_b_1()
-                .when(!active, |s| {
-                    s.bg(cx.theme().colors().editor_background.opacity(0.6))
-                        .border_color(cx.theme().colors().border.opacity(0.6))
-                })
+                .when(active, |s| s.bg(cx.theme().colors().tab_active_background))
                 .child(Label::new(label.clone()).when(!active, |this| this.color(Color::Muted)))
                 .when(show_changes && changes_count > 0, |this| {
                     this.child(
@@ -7939,19 +7935,16 @@ impl GitPanel {
             .relative()
             .h(Tab::container_height(cx))
             .w_full()
+            .px_2()
+            .gap_1()
             .child(tab(
                 ElementId::Name("changes-tab".into()),
                 active_tab == GitPanelTab::Changes,
                 true,
-                "Changes".into(),
+                "Commit".into(),
                 GitPanelTab::Changes,
                 ActivateChangesTab.boxed_clone(),
             ))
-            .child(
-                Divider::vertical()
-                    .color(ui::DividerColor::BorderFaded)
-                    .h_full(),
-            )
             .child(tab(
                 ElementId::Name("history-tab".into()),
                 active_tab != GitPanelTab::Changes,
@@ -10430,7 +10423,7 @@ impl Panel for GitPanel {
     fn icon(&self, _: &Window, cx: &App) -> Option<ui::IconName> {
         GitPanelSettings::get_global(cx)
             .button
-            .then_some(ui::IconName::GitBranch)
+            .then_some(ui::IconName::ToolWindowCommit)
     }
 
     fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {
@@ -10454,7 +10447,7 @@ impl Panel for GitPanel {
     }
 
     fn activation_priority(&self) -> u32 {
-        3
+        0
     }
 
     fn hide_button_setting(&self, _: &App) -> Option<workspace::HideStatusItem> {

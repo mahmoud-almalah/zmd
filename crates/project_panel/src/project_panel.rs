@@ -321,6 +321,7 @@ struct EntryDetails {
     is_private: bool,
     worktree_id: WorktreeId,
     canonical_path: Option<Arc<Path>>,
+    root_path: Option<SharedString>,
 }
 
 /// The glyph a row's diagnostic mark decorates, and the shape of that mark.
@@ -6173,6 +6174,7 @@ impl ProjectPanel {
         }
 
         let filename_text_color = details.filename_text_color;
+        let root_path = details.root_path.clone();
         let diagnostic_severity = details.diagnostic_severity;
         let diagnostic_mark = details.diagnostic_mark;
         let reserves_chevron_slot = details.reserves_chevron_slot;
@@ -6842,13 +6844,25 @@ impl ProjectPanel {
                                 }
 
                                 None => this.child(
-                                    Label::new(file_name)
-                                        .single_line()
-                                        .color(filename_text_color)
-                                        .when(
-                                            settings.bold_folder_labels && kind.is_dir(),
-                                            |this| this.weight(FontWeight::SEMIBOLD),
+                                    h_flex()
+                                        .gap_2()
+                                        .child(
+                                            Label::new(file_name)
+                                                .single_line()
+                                                .color(filename_text_color)
+                                                .when(
+                                                    settings.bold_folder_labels && kind.is_dir(),
+                                                    |this| this.weight(FontWeight::SEMIBOLD),
+                                                ),
                                         )
+                                        .when_some(root_path, |this, root_path| {
+                                            this.child(
+                                                Label::new(root_path)
+                                                    .single_line()
+                                                    .size(LabelSize::Small)
+                                                    .color(Color::Muted),
+                                            )
+                                        })
                                         .into_any_element(),
                                 ),
                             })
@@ -7271,6 +7285,18 @@ impl ProjectPanel {
             is_private: entry.is_private,
             worktree_id,
             canonical_path: entry.canonical_path.clone(),
+            root_path: entry
+                .path
+                .is_empty()
+                .then(|| {
+                    self.project
+                        .read(cx)
+                        .worktree_for_id(worktree_id, cx)
+                        .map(|worktree| {
+                            SharedString::from(worktree.read(cx).abs_path().display().to_string())
+                        })
+                })
+                .flatten(),
         }
     }
 
@@ -7576,6 +7602,86 @@ fn item_width_estimate(depth: usize, item_text_chars: usize, is_symlink: bool) -
 
 impl Render for ProjectPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let show_header = !self.state.visible_entries.is_empty();
+        let header = if show_header {
+            Some(self.render_panel_header(cx).into_any_element())
+        } else {
+            None
+        };
+        let content = self.render_panel_content(window, cx);
+        v_flex()
+            .size_full()
+            .children(header)
+            .child(div().flex_1().min_h_0().child(content))
+    }
+}
+
+impl ProjectPanel {
+    fn render_panel_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .w_full()
+            .px_3()
+            .py_1p5()
+            .justify_between()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(Label::new("Project").size(LabelSize::Small))
+                    .child(
+                        Icon::new(IconName::ChevronDown)
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_0p5()
+                    .child(
+                        IconButton::new("project-panel-new-file", IconName::Plus)
+                            .icon_size(IconSize::Small)
+                            .icon_color(Color::Accent)
+                            .tooltip(Tooltip::text("New File"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.new_file(&NewFile, window, cx);
+                            })),
+                    )
+                    .child(
+                        IconButton::new("project-panel-expand-all", IconName::ChevronUpDown)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text("Expand All"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.expand_all_entries(&ExpandAllEntries, window, cx);
+                            })),
+                    )
+                    .child(
+                        IconButton::new("project-panel-collapse-all", IconName::ChevronDownUp)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text("Collapse All"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.collapse_all_entries(&CollapseAllEntries, window, cx);
+                            })),
+                    )
+                    .child(
+                        IconButton::new("project-panel-hide", IconName::Dash)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text("Hide"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let position = Panel::position(this, window, cx);
+                                this.workspace
+                                    .update(cx, |workspace, cx| {
+                                        workspace.toggle_dock(position, window, cx);
+                                    })
+                                    .log_err();
+                            })),
+                    ),
+            )
+    }
+
+    fn render_panel_content(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         if !cx.has_active_drag() {
             self.clear_drag_state(cx);
         }
@@ -8330,7 +8436,7 @@ impl Panel for ProjectPanel {
     fn icon(&self, _: &Window, cx: &App) -> Option<IconName> {
         ProjectPanelSettings::get_global(cx)
             .button
-            .then_some(IconName::FileTree)
+            .then_some(IconName::ToolWindowProject)
     }
 
     fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {

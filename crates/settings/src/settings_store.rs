@@ -3370,10 +3370,10 @@ mod tests {
         let system = SharedString::new_static("System Font");
         let resolutions = [
             (".SystemUIFont", "System Font"),
-            (".ZedMono", "Lilex"),
-            (".ZedSans", "IBM Plex Sans"),
-            ("Zed Plex Mono", "Lilex"),
-            ("Zed Plex Sans", "IBM Plex Sans"),
+            (".ZedMono", "JetBrains Mono"),
+            (".ZedSans", "Inter"),
+            ("Zed Plex Mono", "JetBrains Mono"),
+            ("Zed Plex Sans", "Inter"),
         ];
         assert_eq!(resolutions.map(|(name, _)| name), VIRTUAL_FONT_NAMES);
         for (name, expected) in resolutions {

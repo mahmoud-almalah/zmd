@@ -77,6 +77,7 @@ pub fn init(themes_to_load: LoadThemes, cx: &mut App) {
     if load_user_themes {
         let registry = ThemeRegistry::global(cx);
         load_bundled_themes(&registry);
+        load_bundled_icon_themes(&registry);
     }
 
     let theme = configured_theme(cx);
@@ -237,6 +238,31 @@ pub fn load_bundled_themes(registry: &ThemeRegistry) {
 
         let refined = refine_theme_family(theme_family);
         registry.insert_theme_families([refined]);
+    }
+}
+
+/// Loads the icon themes bundled with the application into the registry.
+pub fn load_bundled_icon_themes(registry: &ThemeRegistry) {
+    let icon_theme_paths = registry
+        .assets()
+        .list("icon_themes/")
+        .log_err()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|path| path.ends_with(".json"));
+
+    for path in icon_theme_paths {
+        let Some(contents) = registry.assets().load(&path).log_err().flatten() else {
+            continue;
+        };
+        let icon_theme_path = std::path::Path::new(path.as_ref());
+        let icons_root_dir = icon_theme_path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        registry
+            .load_icon_theme(icon_theme_path, &icons_root_dir, contents.to_vec())
+            .log_err();
     }
 }
 

@@ -105,15 +105,10 @@ impl TerminalPanel {
             deferred_tasks: HashMap::default(),
             active: false,
         };
-        terminal_panel.apply_tab_bar_buttons(&terminal_panel.active_pane, cx);
         terminal_panel
     }
 
-    pub(crate) fn apply_tab_bar_buttons(
-        &self,
-        terminal_pane: &Entity<Pane>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn apply_tab_bar_buttons(terminal_pane: &Entity<Pane>, cx: &mut Context<Self>) {
         terminal_pane.update(cx, |pane, cx| {
             pane.set_render_tab_bar_buttons(cx, move |pane, window, cx| {
                 let split_context = pane
@@ -124,11 +119,19 @@ impl TerminalPanel {
                     .active_item()
                     .and_then(|item| item.downcast::<TerminalView>())
                     .is_some_and(|view| view.read(cx).rename_editor_is_focused(window, cx));
+                let title = h_flex()
+                    .px_2()
+                    .child(
+                        Label::new("Terminal")
+                            .size(LabelSize::Small)
+                            .weight(gpui::FontWeight::MEDIUM),
+                    )
+                    .into_any_element();
                 if !pane.has_focus(window, cx)
                     && !pane.context_menu_focused(window, cx)
                     && !has_focused_rename_editor
                 {
-                    return (None, None);
+                    return (Some(title), None);
                 }
                 let focus_handle = pane.focus_handle(cx);
                 let right_children = h_flex()
@@ -136,7 +139,9 @@ impl TerminalPanel {
                     .child(
                         PopoverMenu::new("terminal-tab-bar-popover-menu")
                             .trigger_with_tooltip(
-                                IconButton::new("plus", IconName::Plus).icon_size(IconSize::Small),
+                                IconButton::new("plus", IconName::Plus)
+                                    .icon_size(IconSize::Small)
+                                    .icon_color(Color::Accent),
                                 Tooltip::text("New…"),
                             )
                             .anchor(Anchor::TopRight)
@@ -205,7 +210,7 @@ impl TerminalPanel {
                     })
                     .into_any_element()
                     .into();
-                (None, right_children)
+                (Some(title), right_children)
             });
         });
     }
@@ -582,7 +587,7 @@ impl TerminalPanel {
                 .log_err()?;
 
             panel
-                .update_in(cx, move |terminal_panel, window, cx| {
+                .update_in(cx, move |_terminal_panel, window, cx| {
                     let terminal_view = Box::new(cx.new(|cx| {
                         TerminalView::new(
                             terminal.clone(),
@@ -594,7 +599,6 @@ impl TerminalPanel {
                         )
                     }));
                     let pane = new_terminal_pane(weak_workspace, project, is_zoomed, window, cx);
-                    terminal_panel.apply_tab_bar_buttons(&pane, cx);
                     pane.update(cx, |pane, cx| {
                         pane.add_item(terminal_view, true, true, None, window, cx);
                     });
@@ -1368,6 +1372,7 @@ pub fn new_terminal_pane(
         .detach();
     cx.observe(&pane, |_, _, cx| cx.notify()).detach();
 
+    TerminalPanel::apply_tab_bar_buttons(&pane, cx);
     pane
 }
 
