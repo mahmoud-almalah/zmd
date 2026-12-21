@@ -823,8 +823,8 @@ impl GitHeaderEntry {
     pub fn title(&self) -> &'static str {
         match self.header {
             Section::Conflict => "Conflicts",
-            Section::Tracked => "Tracked",
-            Section::New => "Untracked",
+            Section::Tracked => "Changes",
+            Section::New => "Unversioned Files",
             Section::Staged => "Staged",
             Section::Unstaged => "Unstaged",
             Section::Branch => "Branch Changes",
@@ -1325,6 +1325,8 @@ pub struct GitPanel {
     diff_stat_total: DiffStat,
     new_staged_count: usize,
     pending_commit: Option<Task<()>>,
+    /// Whether a push should follow the commit that is currently running.
+    push_after_commit: bool,
     pending_remote_operation: Option<RemoteOperationKind>,
     amend_pending: bool,
     original_commit_message: Option<String>,
@@ -1774,6 +1776,7 @@ impl GitPanel {
                 changes_count: 0,
                 diff_stat_total: DiffStat::default(),
                 pending_commit: None,
+                push_after_commit: false,
                 pending_remote_operation: None,
                 amend_pending,
                 original_commit_message,
@@ -4490,8 +4493,14 @@ impl GitPanel {
                             this.original_commit_message = None;
                             this.serialize(cx);
                         }
+                        if std::mem::take(&mut this.push_after_commit) {
+                            this.push(false, false, window, cx);
+                        }
                     }
-                    Err(e) => this.show_error_toast("commit", e, cx),
+                    Err(e) => {
+                        this.push_after_commit = false;
+                        this.show_error_toast("commit", e, cx)
+                    }
                 }
             })
             .ok();
@@ -7319,7 +7328,7 @@ impl GitPanel {
     }
 
     fn render_git_changes_actions_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (text, action, stage, tooltip) = if self.primary_changes_action_stages() {
+        let (_text, action, stage, tooltip) = if self.primary_changes_action_stages() {
             ("Stage All", StageAll.boxed_clone(), true, "git add --all")
         } else {
             ("Unstage All", UnstageAll.boxed_clone(), false, "git reset")
@@ -7329,7 +7338,15 @@ impl GitPanel {
             ButtonLike::new_rounded_left("git-changes-actions-split-button-left")
                 .layer(ElevationIndex::ModalSurface)
                 .size(ButtonSize::Compact)
-                .child(Label::new(text).size(LabelSize::Small).mr_0p5())
+                .child(
+                    Icon::new(if stage {
+                        IconName::Check
+                    } else {
+                        IconName::Undo
+                    })
+                    .size(IconSize::Small)
+                    .color(if stage { Color::Success } else { Color::Muted }),
+                )
                 .tooltip(Tooltip::for_action_title_in(
                     tooltip,
                     action.as_ref(),
@@ -7393,11 +7410,6 @@ impl GitPanel {
                                         .child(
                                             Icon::new(IconName::Diff)
                                                 .size(IconSize::Small)
-                                                .color(Color::Muted),
-                                        )
-                                        .child(
-                                            Label::new("View Diff")
-                                                .size(LabelSize::Small)
                                                 .color(Color::Muted),
                                         )
                                         .when(show_diff_stat, |this| {
@@ -7663,18 +7675,36 @@ impl GitPanel {
                                 h_flex()
                                     .gap_0p5()
                                     .child(toggle_commit_editor_button)
-                                    .children(self.render_generate_commit_message_button(true, cx)),
+                                    .children(self.render_generate_commit_message_button(false, cx)),
                             )
                             .child(
                                 h_flex()
                                     .gap_0p5()
                                     .children(enable_coauthors)
-                                    .child(self.render_commit_button(cx)),
+                                    .child(self.render_commit_button(cx))
+                                    .child(self.render_commit_and_push_button(cx)),
                             ),
                     ),
             );
 
         Some(footer)
+    }
+
+    fn render_commit_and_push_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (can_commit, _) = self.configure_commit_button(cx);
+        let can_push = self.can_push_and_pull(cx);
+        Button::new("commit-and-push", "Commit and Push…")
+            .label_size(LabelSize::Small)
+            .style(ButtonStyle::Outlined)
+            .disabled(!can_commit || !can_push || self.modal_open)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.push_after_commit = true;
+                let options = this.commit_options();
+                this.commit_changes(options, window, cx);
+                if this.pending_commit.is_none() {
+                    this.push_after_commit = false;
+                }
+            }))
     }
 
     fn render_commit_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -9010,6 +9040,48 @@ impl GitPanel {
             .copied()
             .unwrap_or_default();
 
+        let header_checkbox: AnyElement = if section_is_empty {
+            gpui::Empty.into_any_element()
+        } else {
+            let checkbox = Checkbox::new(checkbox_id, toggle_state)
+                .disabled(!has_write_access || all_conflicts_resolved)
+                .fill()
+                .elevation(ElevationIndex::Surface)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    if !has_write_access || all_conflicts_resolved {
+                        return;
+                    }
+
+                    checkbox_weak
+                        .update(cx, |this, cx| {
+                            this.toggle_staged_for_entry(
+                                &GitListEntry::Header(GitHeaderEntry { header: section }),
+                                stage_intent,
+                                window,
+                                cx,
+                            );
+                        })
+                        .ok();
+                });
+            let tooltip_label = if all_conflicts_resolved {
+                Some("All conflicts marked as resolved")
+            } else {
+                match stage_intent {
+                    StageIntent::Stage => Some("Stage All"),
+                    StageIntent::Unstage => Some("Unstage All"),
+                    StageIntent::Toggle => None,
+                }
+            };
+            if let Some(label) = tooltip_label {
+                checkbox
+                    .tooltip(move |_window, cx| Tooltip::simple(label, cx))
+                    .into_any_element()
+            } else {
+                checkbox.into_any_element()
+            }
+        };
+
         h_flex()
             .id(id)
             .group(group_name)
@@ -9036,56 +9108,20 @@ impl GitPanel {
                         .size(IconSize::XSmall)
                         .color(Color::Muted),
                     )
-                    .child(
-                        Label::new(header.title())
+                    .child(header_checkbox)
+                    .child(Label::new(header.title()))
+                    .when(file_count > 0, |this| {
+                        this.child(
+                            Label::new(if file_count == 1 {
+                                "1 file".to_string()
+                            } else {
+                                format!("{} files", file_count)
+                            })
                             .color(Color::Muted)
                             .size(LabelSize::Small),
-                    ),
+                        )
+                    }),
             )
-            .when(file_count > 0, |this| {
-                this.child(Chip::new(file_count.to_string()).label_color(Color::Muted))
-            })
-            .child(if section_is_empty {
-                gpui::Empty.into_any_element()
-            } else {
-                let checkbox = Checkbox::new(checkbox_id, toggle_state)
-                    .disabled(!has_write_access || all_conflicts_resolved)
-                    .fill()
-                    .elevation(ElevationIndex::Surface)
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        if !has_write_access || all_conflicts_resolved {
-                            return;
-                        }
-
-                        checkbox_weak
-                            .update(cx, |this, cx| {
-                                this.toggle_staged_for_entry(
-                                    &GitListEntry::Header(GitHeaderEntry { header: section }),
-                                    stage_intent,
-                                    window,
-                                    cx,
-                                );
-                            })
-                            .ok();
-                    });
-                let tooltip_label = if all_conflicts_resolved {
-                    Some("All conflicts marked as resolved")
-                } else {
-                    match stage_intent {
-                        StageIntent::Stage => Some("Stage All"),
-                        StageIntent::Unstage => Some("Unstage All"),
-                        StageIntent::Toggle => None,
-                    }
-                };
-                if let Some(label) = tooltip_label {
-                    checkbox
-                        .tooltip(move |_window, cx| Tooltip::simple(label, cx))
-                        .into_any_element()
-                } else {
-                    checkbox.into_any_element()
-                }
-            })
             .on_click(move |_, window, cx| {
                 weak.update(cx, |this, cx| {
                     this.toggle_section_collapsed(section, window, cx);
@@ -9538,23 +9574,6 @@ impl GitPanel {
             .bg(base_bg)
             .hover(|s| s.bg(hover_bg))
             .active(|s| s.bg(active_bg))
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .overflow_hidden()
-                    .child(name_row),
-            )
-            .when(GitPanelSettings::get_global(cx).diff_stats, |el| {
-                el.when_some(entry.diff_stat, move |this, stat| {
-                    let id = format!("diff-stat-{}", id_for_diff_stat);
-                    this.child(ui::DiffStat::new(
-                        id,
-                        stat.added as usize,
-                        stat.deleted as usize,
-                    ))
-                })
-            })
             .when(show_checkbox, |this| {
                 this.child(
                     div()
@@ -9614,6 +9633,23 @@ impl GitPanel {
                                 }),
                         ),
                 )
+            })
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(name_row),
+            )
+            .when(GitPanelSettings::get_global(cx).diff_stats, |el| {
+                el.when_some(entry.diff_stat, move |this, stat| {
+                    let id = format!("diff-stat-{}", id_for_diff_stat);
+                    this.child(ui::DiffStat::new(
+                        id,
+                        stat.added as usize,
+                        stat.deleted as usize,
+                    ))
+                })
             })
             .when_some(dragged_selection, |this, dragged_selection| {
                 this.on_drag(dragged_selection, move |selection, click_offset, _, cx| {
@@ -9739,6 +9775,7 @@ impl GitPanel {
 
         let name_row = h_flex()
             .min_w_0()
+            .flex_1()
             .gap_1()
             .pl(px(entry.depth as f32 * TREE_INDENT))
             .child(h_flex().flex_none().gap_0p5().children({
@@ -9774,7 +9811,6 @@ impl GitPanel {
             .pl_2p5()
             .pr_1()
             .gap_1p5()
-            .justify_between()
             .border_1()
             .border_r_2()
             .when(selected && self.is_list_focused(window), |el| {
@@ -9783,7 +9819,6 @@ impl GitPanel {
             .bg(base_bg)
             .hover(|s| s.bg(hover_bg))
             .active(|s| s.bg(active_bg))
-            .child(name_row)
             .when(show_checkbox, |this| {
                 this.child(
                     div()
@@ -9826,6 +9861,7 @@ impl GitPanel {
                         ),
                 )
             })
+            .child(name_row)
             .on_click({
                 let key = entry.key.clone();
                 cx.listener(move |this, event: &ClickEvent, window, cx| {

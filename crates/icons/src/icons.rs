@@ -276,6 +276,7 @@ pub enum IconName {
     ToolPencil,
     ToolSearch,
     ToolTerminal,
+    ToolWindowAskAi,
     ToolWindowCommit,
     ToolWindowDebug,
     ToolWindowProject,

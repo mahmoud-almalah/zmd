@@ -27,6 +27,7 @@ use gpui::{
     UniformListScrollHandle, WeakEntity, Window, actions, anchored, deferred, div, hsla,
     linear_color_stop, linear_gradient, point, px, size, transparent_white, uniform_list,
 };
+use gpui::{Animation, AnimationExt, ease_in_out};
 use itertools::Itertools;
 use language::DiagnosticSeverity;
 use markdown_preview::markdown_preview_view::MarkdownPreviewView;
@@ -144,6 +145,8 @@ pub struct ProjectPanel {
     fs: Arc<dyn Fs>,
     focus_handle: FocusHandle,
     scroll_handle: UniformListScrollHandle,
+    /// The directory that was just expanded and when, so its newly revealed rows can fade in.
+    expand_animation: Option<(Arc<RelPath>, Instant)>,
     // An update loop that keeps incrementing/decrementing scroll offset while there is a dragged entry that's
     // hovered over the start/end of a list.
     hover_scroll_task: Option<Task<()>>,
@@ -896,6 +899,7 @@ impl ProjectPanel {
             let mut this = Self {
                 project: project.clone(),
                 hover_scroll_task: None,
+                expand_animation: None,
                 fs: workspace.app_state().fs.clone(),
                 focus_handle,
                 rendered_entries_len: 0,
@@ -1779,6 +1783,18 @@ impl ProjectPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Like JetBrains IDEs, collapsing a directory also collapses everything inside it.
+        if let Some(worktree_id) = self.project.read(cx).worktree_id_for_entry(entry_id, cx)
+            && self
+                .state
+                .expanded_dir_ids
+                .get(&worktree_id)
+                .is_some_and(|ids| ids.binary_search(&entry_id).is_ok())
+        {
+            self.toggle_expand_all(entry_id, window, cx);
+            return;
+        }
+
         if let Some(worktree_id) = self.project.read(cx).worktree_id_for_entry(entry_id, cx)
             && let Some(expanded_dir_ids) = self.state.expanded_dir_ids.get_mut(&worktree_id)
         {
@@ -1793,6 +1809,30 @@ impl ProjectPanel {
                     }
                 }
             });
+            let expanded_path = self
+                .project
+                .read(cx)
+                .worktree_for_id(worktree_id, cx)
+                .and_then(|worktree| {
+                    worktree
+                        .read(cx)
+                        .entry_for_id(entry_id)
+                        .map(|entry| entry.path.clone())
+                });
+            if let Some(path) = expanded_path {
+                self.expand_animation = Some((path, Instant::now()));
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(400))
+                        .await;
+                    this.update(cx, |this, cx| {
+                        this.expand_animation = None;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+            }
             self.update_visible_entries(Some((worktree_id, entry_id)), false, false, window, cx);
             window.focus(&self.focus_handle, cx);
             cx.notify();
@@ -6188,13 +6228,13 @@ impl ProjectPanel {
         let depth = details.depth;
         let worktree_id = details.worktree_id;
 
-        let bg_color = if is_marked {
+        let bg_color = if is_marked || is_active {
             item_colors.marked
         } else {
             item_colors.default
         };
 
-        let bg_hover_color = if is_marked {
+        let bg_hover_color = if is_marked || is_active {
             item_colors.marked
         } else {
             item_colors.hover
@@ -6215,7 +6255,10 @@ impl ProjectPanel {
             None
         };
 
-        let show_focused_border = !self.mouse_down && is_active && self.contains_focus(window, cx);
+        let show_focused_border = !self.mouse_down
+            && is_active
+            && self.contains_focus(window, cx)
+            && validation_color_and_message.is_some();
 
         let border_color = if show_focused_border {
             match validation_color_and_message {
@@ -6613,6 +6656,11 @@ impl ProjectPanel {
                         }
                     } else if kind.is_dir() {
                         project_panel.marked_entries.clear();
+                        if event.click_count() == 1 && !is_sticky && !event.modifiers().alt {
+                            project_panel.selection = Some(selection);
+                            cx.notify();
+                            return;
+                        }
                         if is_sticky
                             && let Some((_, _, index)) =
                                 project_panel.index_for_entry(entry_id, worktree_id)
@@ -6643,6 +6691,12 @@ impl ProjectPanel {
                             project_panel.toggle_expanded(entry_id, window, cx);
                         }
                     } else {
+                        if event.click_count() == 1 {
+                            project_panel.marked_entries.clear();
+                            project_panel.selection = Some(selection);
+                            cx.notify();
+                            return;
+                        }
                         let preview_tabs_enabled =
                             PreviewTabsSettings::get_global(cx).enable_preview_from_project_panel;
                         let click_count = event.click_count();
@@ -6662,8 +6716,10 @@ impl ProjectPanel {
                     cx.stop_propagation();
                 }),
             )
+            .px(px(4.))
             .child(
                 ListItem::new(id)
+                    .rounded()
                     .indent_level(depth)
                     .indent_step_size(px(settings.indent_size))
                     .spacing(match settings.entry_spacing {
@@ -6789,15 +6845,31 @@ impl ProjectPanel {
                             )
                         };
 
-                        let chevron =
-                            chevron.map(|chevron| match diagnostic_mark.zip(decoration_color) {
+                        let chevron = chevron.map(|chevron| {
+                            let chevron_icon = match diagnostic_mark.zip(decoration_color) {
                                 Some((DiagnosticMark::OnChevron(decoration_kind), color)) => {
                                     decorated(chevron, decoration_kind, color)
                                 }
                                 _ => Icon::from_path(chevron)
                                     .color(Color::Muted)
                                     .into_any_element(),
-                            });
+                            };
+                            div()
+                                .id(("project-panel-chevron", entry_id.to_usize()))
+                                .cursor_pointer()
+                                .on_click(cx.listener(
+                                    move |project_panel, event: &gpui::ClickEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        if event.modifiers().alt {
+                                            project_panel.toggle_expand_all(entry_id, window, cx);
+                                        } else {
+                                            project_panel.toggle_expanded(entry_id, window, cx);
+                                        }
+                                    },
+                                ))
+                                .child(chevron_icon)
+                                .into_any_element()
+                        });
 
                         match (chevron, icon_slot) {
                             (Some(chevron), Some(icon_slot)) => {
@@ -7898,13 +7970,34 @@ impl ProjectPanel {
                                         window,
                                         cx,
                                         &mut |id, details, window, cx| {
-                                            items.push(this.render_entry(
+                                            let animate = this
+                                                .expand_animation
+                                                .as_ref()
+                                                .is_some_and(|(path, started)| {
+                                                    started.elapsed() < Duration::from_millis(400)
+                                                        && details.path != *path
+                                                        && details.path.starts_with(path.as_ref())
+                                                });
+                                            let row = this.render_entry(
                                                 id,
                                                 details,
                                                 Arc::clone(&marked_selections),
                                                 window,
                                                 cx,
-                                            ));
+                                            );
+                                            if animate {
+                                                items.push(
+                                                    row.with_animation(
+                                                        ("expand-row", id.to_usize()),
+                                                        Animation::new(Duration::from_millis(260))
+                                                            .with_easing(ease_in_out),
+                                                        |row, delta| row.opacity(delta),
+                                                    )
+                                                    .into_any_element(),
+                                                );
+                                            } else {
+                                                items.push(row.into_any_element());
+                                            }
                                         },
                                     );
                                     items

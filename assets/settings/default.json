@@ -73,7 +73,7 @@
   // The weight of the UI font in standard CSS units from 100 to 900.
   "ui_font_weight": 400,
   // The default font size for text in the UI
-  "ui_font_size": 14,
+  "ui_font_size": 16,
   // The font family for agent responses in the agent panel. Falls back to the UI font family if unset.
   "agent_ui_font_family": null,
   // The default font size for agent responses in the agent panel. Falls back to the UI font size if unset.
@@ -920,7 +920,7 @@
     "starts_open": true,
     // Whether to fold directories automatically and show compact folders
     // (e.g. "a/b/c" ) when a directory has only one subdirectory inside.
-    "auto_fold_dirs": true,
+    "auto_fold_dirs": false,
     // Whether to show folder names with bold text in the project panel.
     "bold_folder_labels": false,
     // Scrollbar-related settings
@@ -1111,7 +1111,7 @@
     // Whether to show file icons in the git panel.
     //
     // Default: false
-    "file_icons": false,
+    "file_icons": true,
     // What to show for directories in the git panel.
     //
     // 1. A folder icon:
@@ -1122,7 +1122,7 @@
     //   "both"
     //
     // Default: icon
-    "folder_indicator": "icon",
+    "folder_indicator": "both",
     // What branch name to use if `init.defaultBranch` is not set
     //
     // Default: main
@@ -1142,11 +1142,11 @@
     // Whether to show entries with tree or flat view in the panel
     //
     // Default: false
-    "tree_view": false,
+    "tree_view": true,
     // Whether the git panel should open on startup.
     //
     // Default: false
-    "starts_open": false,
+    "starts_open": true,
     // Whether to show a badge on the git panel icon with the count of uncommitted changes.
     //
     // Default: false
@@ -1161,7 +1161,7 @@
     // Whether to show the addition/deletion change count next to each file in the Git panel.
     //
     // Default: true
-    "diff_stats": true,
+    "diff_stats": false,
     // Maximum length of the commit message title before a warning is shown.
     // Set to 0 to disable.
     //
