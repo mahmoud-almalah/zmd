@@ -4421,6 +4421,92 @@ impl Focusable for Pane {
     }
 }
 
+impl Pane {
+    fn render_empty_agent_prompt(cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors().clone();
+        v_flex()
+            .w(px(520.))
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Icon::new(IconName::Screen)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Muted),
+                            )
+                            .child(
+                                Label::new("Local")
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Icon::new(IconName::Folder)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Accent),
+                            )
+                            .child(
+                                Label::new("Project")
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .id("empty-agent-prompt")
+                    .cursor_pointer()
+                    .h(px(110.))
+                    .p_3()
+                    .justify_between()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(colors.border)
+                    .on_click(|_, window, cx| {
+                        window
+                            .dispatch_action(zed_actions::assistant::ToggleFocus.boxed_clone(), cx);
+                    })
+                    .child(Label::new("Describe the task for the agent").color(Color::Muted))
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .child(
+                                Icon::new(IconName::Plus)
+                                    .size(IconSize::Small)
+                                    .color(Color::Accent),
+                            )
+                            .child(
+                                Icon::new(IconName::Send)
+                                    .size(IconSize::Small)
+                                    .color(Color::Muted),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Icon::new(IconName::ZedAssistant)
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                    )
+                    .child(Label::new("ZMD Agent").size(LabelSize::Small))
+                    .child(
+                        Label::new("Auto")
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    ),
+            )
+    }
+}
+
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut key_context = KeyContext::new_with_defaults(cx.platform_info().os);
@@ -4646,7 +4732,11 @@ impl Render for Pane {
                                         }
                                     },
                                 ));
-                            if has_worktrees || !self.should_display_welcome_page {
+                            if has_worktrees {
+                                placeholder
+                                    .items_center()
+                                    .child(Self::render_empty_agent_prompt(cx))
+                            } else if !self.should_display_welcome_page {
                                 placeholder
                             } else {
                                 if self.welcome_page.is_none() {

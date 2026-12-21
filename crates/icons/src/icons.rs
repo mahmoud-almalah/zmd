@@ -280,6 +280,7 @@ pub enum IconName {
     ToolWindowDebug,
     ToolWindowProject,
     ToolWindowStructure,
+    ToolWindowTerminal,
     ToolThink,
     ToolWeb,
     Trash,
