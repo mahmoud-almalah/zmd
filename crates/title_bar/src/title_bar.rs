@@ -33,7 +33,7 @@ use gpui::{
     Action, Anchor, Animation, AnimationExt, AnyElement, AnyView, App, Context, Element, Entity,
     Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
     StatefulInteractiveElement, Styled, Subscription, TaskExt, WeakEntity, Window, actions, div,
-    pulsating_between,
+    linear_color_stop, linear_gradient, pulsating_between,
 };
 use onboarding_banner::OnboardingBanner;
 use project::{
@@ -328,8 +328,10 @@ impl Render for TitleBar {
 
         children.push(
             h_flex()
+                .relative()
                 .h_full()
                 .gap_0p5()
+                .child(render_project_glow(cx))
                 .map(|title_bar| {
                     let mut render_project_items = title_bar_settings.show_branch_name
                         || title_bar_settings.show_project_items;
@@ -486,6 +488,65 @@ impl Render for TitleBar {
             self.platform_titlebar.clone().into_any_element()
         }
     }
+}
+
+fn project_name_trigger(display_name: String, is_project_selected: bool, cx: &App) -> ButtonLike {
+    let initial: SharedString = display_name
+        .chars()
+        .next()
+        .map(|character| character.to_uppercase().to_string())
+        .unwrap_or_default()
+        .into();
+
+    ButtonLike::new("project_name_trigger")
+        .tab_index(0isize)
+        .selected_style(ButtonStyle::Tinted(TintColor::Accent))
+        .child(
+            h_flex()
+                .gap_1p5()
+                .child(
+                    h_flex()
+                        .size(rems_from_px(18_f32))
+                        .justify_center()
+                        .rounded_sm()
+                        .bg(cx.theme().colors().text_accent.opacity(0.45))
+                        .child(Label::new(initial).size(LabelSize::XSmall)),
+                )
+                .child(
+                    Label::new(display_name)
+                        .size(LabelSize::Small)
+                        .when(!is_project_selected, |label| label.color(Color::Muted)),
+                )
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted),
+                ),
+        )
+}
+
+/// The soft accent tint PhpStorm paints behind the project switcher.
+fn render_project_glow(cx: &App) -> impl IntoElement {
+    let tint = cx.theme().colors().text_accent.opacity(0.2);
+    let clear = tint.opacity(0.);
+
+    // A plain flex row stretches both halves to the bar's height, which `h_flex` would not.
+    div()
+        .flex()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .child(div().w(px(90.)).bg(linear_gradient(
+            90.,
+            linear_color_stop(clear, 0.),
+            linear_color_stop(tint, 1.),
+        )))
+        .child(div().w(px(180.)).bg(linear_gradient(
+            90.,
+            linear_color_stop(tint, 0.),
+            linear_color_stop(clear, 1.),
+        )))
 }
 
 impl TitleBar {
@@ -890,21 +951,7 @@ impl TitleBar {
                 ))
             })
             .trigger_with_tooltip(
-                Button::new("project_name_trigger", display_name)
-                    .label_size(LabelSize::Small)
-                    .tab_index(0isize)
-                    .start_icon(
-                        Icon::new(IconName::Folder)
-                            .size(IconSize::XSmall)
-                            .color(Color::Accent),
-                    )
-                    .end_icon(
-                        Icon::new(IconName::ChevronDown)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-                    .when(!is_project_selected, |s| s.color(Color::Muted)),
+                project_name_trigger(display_name, is_project_selected, cx),
                 move |_window, cx| {
                     Tooltip::for_action("Recent Projects", &zed_actions::OpenRecent::default(), cx)
                 },
@@ -945,21 +992,7 @@ impl TitleBar {
                 ))
             })
             .trigger_with_tooltip(
-                Button::new("project_name_trigger", display_name)
-                    .label_size(LabelSize::Small)
-                    .tab_index(0isize)
-                    .start_icon(
-                        Icon::new(IconName::Folder)
-                            .size(IconSize::XSmall)
-                            .color(Color::Accent),
-                    )
-                    .end_icon(
-                        Icon::new(IconName::ChevronDown)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-                    .when(!is_project_selected, |s| s.color(Color::Muted)),
+                project_name_trigger(display_name, is_project_selected, cx),
                 move |_window, cx| {
                     Tooltip::for_action("Recent Projects", &zed_actions::OpenRecent::default(), cx)
                 },
@@ -1079,7 +1112,7 @@ impl TitleBar {
                 let (branch_icon, branch_icon_color) = if settings.show_branch_status_icon {
                     icon_info
                 } else {
-                    (IconName::GitBranch, Color::Accent)
+                    (IconName::GitBranch, Color::Muted)
                 };
 
                 let trigger = if is_detached_head {

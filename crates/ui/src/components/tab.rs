@@ -149,7 +149,7 @@ impl RenderOnce for Tab {
             .bg(tab_bg)
             .border_1()
             .border_color(if self.selected {
-                cx.theme().colors().border
+                cx.theme().colors().border_focused.opacity(0.6)
             } else {
                 gpui::transparent_black()
             })

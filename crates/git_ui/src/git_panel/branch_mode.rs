@@ -703,16 +703,17 @@ impl GitPanel {
     }
 
     pub(super) fn render_changes_mode_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let label: SharedString = match (self.is_branch_mode(), self.branch_base.effective()) {
-            (true, Some(base_ref)) => format!("Since {base_ref}").into(),
-            (true, None) => "Branch Changes".into(),
-            (false, _) => "Uncommitted".into(),
+        let label: SharedString = match self.branch_base.effective() {
+            Some(base_ref) => format!("Since {base_ref}").into(),
+            None => "Branch Changes".into(),
         };
         let panel = cx.weak_entity();
 
-        PopoverMenu::new("git-panel-changes-mode")
-            .with_handle(self.changes_mode_menu_handle.clone())
-            .trigger_with_tooltip(
+        let menu = PopoverMenu::new("git-panel-changes-mode")
+            .with_handle(self.changes_mode_menu_handle.clone());
+        let tooltip = Tooltip::text("Choose Which Changes to Show");
+        let menu = if self.is_branch_mode() {
+            menu.trigger_with_tooltip(
                 Button::new("git-panel-changes-mode-trigger", label)
                     .label_size(LabelSize::Small)
                     .end_icon(
@@ -720,9 +721,17 @@ impl GitPanel {
                             .size(IconSize::XSmall)
                             .color(Color::Muted),
                     ),
-                Tooltip::text("Choose Which Changes to Show"),
+                tooltip,
             )
-            .menu(move |window, cx| Some(Self::changes_mode_menu(panel.clone(), window, cx)))
+        } else {
+            menu.trigger_with_tooltip(
+                IconButton::new("git-panel-changes-mode-trigger", IconName::Filter)
+                    .icon_size(IconSize::Small),
+                tooltip,
+            )
+        };
+
+        menu.menu(move |window, cx| Some(Self::changes_mode_menu(panel.clone(), window, cx)))
             .anchor(Anchor::TopLeft)
     }
 

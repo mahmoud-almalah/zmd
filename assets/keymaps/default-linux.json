@@ -131,6 +131,7 @@
   {
     "context": "Editor && mode == full",
     "bindings": {
+      "ctrl-alt-q": "editor::ToggleRenderedView",
       "shift-enter": "editor::Newline",
       "enter": "editor::Newline",
       "ctrl-enter": "editor::NewlineBelow",

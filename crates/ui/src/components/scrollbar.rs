@@ -30,6 +30,23 @@ pub const EDITOR_SCROLLBAR_WIDTH: Pixels = ScrollbarStyle::Editor.to_pixels();
 const SCROLLBAR_PADDING: Pixels = px(4.);
 const BORDER_WIDTH: Pixels = px(1.);
 
+/// Editor scrollbar thumbs are drawn as a pill narrower than the track that takes the clicks.
+pub fn scrollbar_pill_bounds(thumb_bounds: Bounds<Pixels>, axis: ScrollbarAxis) -> Bounds<Pixels> {
+    const INSET: Pixels = px(-4.);
+    thumb_bounds.extend(match axis {
+        ScrollbarAxis::Vertical => Edges {
+            left: INSET,
+            right: INSET,
+            ..Default::default()
+        },
+        ScrollbarAxis::Horizontal => Edges {
+            top: INSET,
+            bottom: INSET,
+            ..Default::default()
+        },
+    })
+}
+
 pub mod scrollbars {
     use gpui::{App, Global};
     use schemars::JsonSchema;
@@ -1593,13 +1610,15 @@ impl<T: ScrollableHandle> Element for ScrollbarElement<T> {
                         }
                     }
 
+                    let painted_thumb_bounds = match style {
+                        ScrollbarStyle::Regular => *thumb_bounds,
+                        ScrollbarStyle::Editor => scrollbar_pill_bounds(*thumb_bounds, *axis),
+                    };
+
                     window.paint_quad(quad(
-                        *thumb_bounds,
-                        match style {
-                            ScrollbarStyle::Regular => Corners::all(Pixels::MAX)
-                                .clamp_radii_for_quad_size(thumb_bounds.size),
-                            ScrollbarStyle::Editor => Corners::default(),
-                        },
+                        painted_thumb_bounds,
+                        Corners::all(Pixels::MAX)
+                            .clamp_radii_for_quad_size(painted_thumb_bounds.size),
                         thumb_color,
                         Edges::default(),
                         Hsla::transparent_black(),

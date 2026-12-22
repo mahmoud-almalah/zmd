@@ -4483,7 +4483,7 @@ async fn test_collapse_selected_entry_does_not_scroll_visible_parent(cx: &mut Te
                 "f.rs": "",
             }
         }),
-        size(px(800.), px(160.)),
+        size(px(800.), px(130.)),
         cx,
     )
     .await;
@@ -4843,6 +4843,17 @@ async fn test_collapse_all_entries_with_invisible_worktree(cx: &mut gpui::TestAp
 #[gpui::test]
 async fn test_new_file_move(cx: &mut gpui::TestAppContext) {
     init_test(cx);
+    // The saved file is only selected when the panel follows the active item.
+    cx.update(|cx| {
+        cx.update_global::<SettingsStore, _>(|store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings
+                    .project_panel
+                    .get_or_insert_default()
+                    .auto_reveal_entries = Some(true);
+            });
+        });
+    });
 
     let fs = FakeFs::new(cx.executor());
     fs.as_fake().insert_tree(path!("/root"), json!({})).await;
@@ -14228,4 +14239,94 @@ fn entry_row_bounds(panel: &ProjectPanel, entry_id: ProjectEntryId) -> Bounds<Pi
         point(viewport.left(), row_top),
         size(viewport.size.width, row_height),
     )
+}
+
+#[gpui::test]
+async fn test_hide_button_closes_the_dock(cx: &mut gpui::TestAppContext) {
+    init_test_with_editor(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree("/root", json!({ "file.txt": "" })).await;
+    let project = Project::test(fs.clone(), ["/root".as_ref()], cx).await;
+    let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+    let workspace = window
+        .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+        .unwrap();
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    workspace.update_in(cx, |workspace, window, cx| {
+        let panel = ProjectPanel::new(workspace, window, cx);
+        workspace.add_panel(panel, window, cx);
+        workspace.open_panel::<ProjectPanel>(window, cx);
+    });
+    cx.run_until_parked();
+
+    let hide_button = cx
+        .debug_bounds("ICON-Dash")
+        .expect("hide button should be rendered");
+    cx.simulate_click(hide_button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+
+    workspace.read_with(cx, |workspace, cx| {
+        assert!(!workspace.right_dock().read(cx).is_open());
+    });
+}
+
+#[gpui::test]
+async fn test_select_opened_file_button_reveals_the_active_file(cx: &mut gpui::TestAppContext) {
+    init_test_with_editor(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree("/root", json!({ "folder": { "file.txt": "" } }))
+        .await;
+    let project = Project::test(fs.clone(), ["/root".as_ref()], cx).await;
+    let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+    let workspace = window
+        .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+        .unwrap();
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    let panel = workspace.update_in(cx, |workspace, window, cx| {
+        let panel = ProjectPanel::new(workspace, window, cx);
+        workspace.add_panel(panel.clone(), window, cx);
+        workspace.open_panel::<ProjectPanel>(window, cx);
+        panel
+    });
+    cx.run_until_parked();
+
+    let worktree_id = project.read_with(cx, |project, cx| {
+        project.worktrees(cx).next().unwrap().read(cx).id()
+    });
+    workspace
+        .update_in(cx, |workspace, window, cx| {
+            workspace.open_path(
+                (worktree_id, rel_path("folder/file.txt")),
+                None,
+                true,
+                window,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+    cx.run_until_parked();
+
+    // Opening a file leaves the tree alone until the button is used.
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..10, cx),
+        &["v root", "    > folder"]
+    );
+
+    let button = cx
+        .debug_bounds("ICON-Crosshair")
+        .expect("select opened file button should be rendered");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+
+    assert_eq!(
+        visible_entries_as_strings(&panel, 0..10, cx),
+        &[
+            "v root",
+            "    v folder",
+            "          file.txt  <== selected  <== marked"
+        ]
+    );
 }

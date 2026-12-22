@@ -162,6 +162,18 @@ pub fn test_settings() -> &'static str {
             }),
             &mut value,
         );
+        // Tests assume these layout defaults, which ZMD's product defaults override.
+        util::merge_non_null_json_value_into(
+            serde_json::json!({
+                "buffer_line_height": "comfortable",
+                "scroll_beyond_last_line": "one_page",
+                "scrollbar": { "show": "auto", "cursors": true },
+                "gutter": { "min_line_number_digits": 4, "git_gutter_width": "default" },
+                "status_bar": { "experimental.show": true },
+                "toolbar": { "breadcrumbs": true, "quick_actions": true, "selections_menu": true },
+            }),
+            &mut value,
+        );
         value.as_object_mut().unwrap().remove("languages");
         serde_json::to_string(&value).unwrap()
     });

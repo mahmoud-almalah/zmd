@@ -44,7 +44,7 @@
     // "calt": false
   },
   // The default font size for text in the editor
-  "buffer_font_size": 15,
+  "buffer_font_size": 13,
   // The weight of the editor font in standard CSS units from 100 to 900.
   "buffer_font_weight": 400,
   // Set the buffer's line height.
@@ -57,7 +57,9 @@
   //         "buffer_line_height": {
   //           "custom": 2
   //         },
-  "buffer_line_height": "comfortable",
+  "buffer_line_height": {
+    "custom": 1.85,
+  },
   // The name of a font to use for rendering text in the UI
   // You can set this to ".SystemUIFont" to use the system font
   // ZMD uses Inter for the interface, like JetBrains IDEs.
@@ -601,11 +603,11 @@
   // Toolbar related settings
   "toolbar": {
     // Whether to show breadcrumbs.
-    "breadcrumbs": true,
+    "breadcrumbs": false,
     // Whether to show quick action buttons.
-    "quick_actions": true,
+    "quick_actions": false,
     // Whether to show the Selections menu in the editor toolbar.
-    "selections_menu": true,
+    "selections_menu": false,
     // Whether to show agent review buttons in the editor toolbar.
     "agent_review": true,
     // Whether to show code action buttons in the editor toolbar.
@@ -672,9 +674,9 @@
     //    "always"
     // 4. Never show the scrollbar:
     //    "never"
-    "show": "auto",
+    "show": "always",
     // Whether to show cursor positions in the scrollbar.
-    "cursors": true,
+    "cursors": false,
     // Whether to show git diff indicators in the scrollbar.
     "git_diff": true,
     // Whether to show buffer search results in the scrollbar.
@@ -769,10 +771,10 @@
     // Whether to show fold buttons in the gutter.
     "folds": true,
     // Minimum number of characters to reserve space for in the gutter.
-    "min_line_number_digits": 4,
+    "min_line_number_digits": 2,
     // The width of the git diff hunk indicators in the gutter.
     // Use "default" to scale with font size, or {"custom": <pixels>} for a fixed width.
-    "git_gutter_width": "default",
+    "git_gutter_width": { "custom": 4 },
   },
   "indent_guides": {
     // Whether to show indent guides in the editor.
@@ -796,7 +798,7 @@
     "background_coloring": "disabled",
   },
   // Whether the editor will scroll beyond the last line.
-  "scroll_beyond_last_line": "one_page",
+  "scroll_beyond_last_line": "vertical_scroll_margin",
   // The number of lines to keep above/below the cursor when scrolling with the keyboard
   "vertical_scroll_margin": 3,
   // Whether to scroll when clicking near the edge of the visible text area.
@@ -911,11 +913,11 @@
     // Whether to show the git status in the project panel.
     "git_status": true,
     // Amount of indentation for nested items.
-    "indent_size": 20,
+    "indent_size": 18,
     // Whether to reveal it in the project panel automatically,
     // when a corresponding project entry becomes active.
     // Gitignored entries are never auto revealed.
-    "auto_reveal_entries": true,
+    "auto_reveal_entries": false,
     // Whether the project panel should open on startup.
     "starts_open": true,
     // Whether to fold directories automatically and show compact folders
@@ -964,7 +966,7 @@
       //    "always"
       // 2. Never show indent guides:
       //    "never"
-      "show": "always",
+      "show": "never",
     },
     // Sort order for entries in the project panel.
     // This setting can take three values:
@@ -1106,8 +1108,8 @@
     // Style of the git status indicator in the panel.
     //
     // Choices: label_color, icon
-    // Default: icon
-    "status_style": "icon",
+    // Default: label_color
+    "status_style": "label_color",
     // Whether to show file icons in the git panel.
     //
     // Default: false
@@ -1502,9 +1504,9 @@
     // Whether or not to show the tab bar in the editor
     "show": true,
     // Whether or not to show the navigation history buttons.
-    "show_nav_history_buttons": true,
+    "show_nav_history_buttons": false,
     // Whether or not to show the tab bar buttons.
-    "show_tab_bar_buttons": true,
+    "show_tab_bar_buttons": false,
     // Whether or not to show pinned tabs in a separate row.
     // When enabled, pinned tabs appear in a top row and unpinned tabs in a bottom row.
     // When disabled, all tabs appear in a single row (default behavior).
@@ -1525,7 +1527,7 @@
     // One of: ["right", "left"]
     "close_position": "right",
     // Whether to show the file icon for a tab.
-    "file_icons": false,
+    "file_icons": true,
     // Controls the appearance behavior of the tab's close button.
     //
     // 1. Show it just upon hovering the tab. (default)
@@ -2079,7 +2081,7 @@
   // Status bar-related settings.
   "status_bar": {
     // Whether to show the status bar.
-    "experimental.show": true,
+    "experimental.show": false,
     // Whether to show the name of the active file in the status bar.
     "show_active_file": false,
     // Whether to show the active language button in the status bar.

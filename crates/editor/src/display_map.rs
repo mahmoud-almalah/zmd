@@ -163,6 +163,7 @@ pub enum HighlightKey {
     // below is sorted lexicographically, as there is no relevant ordering for these aside from coming after the above
     BufferSearchHighlights,
     ConsoleAnsiHighlight(usize),
+    DocComment,
     DocumentHighlightRead,
     DocumentHighlightWrite,
     EditPredictionHighlight,
@@ -176,6 +177,7 @@ pub enum HighlightKey {
     NavigationOverlay(NavigationOverlayKey),
     PendingInput,
     PickerPreview,
+    PlainComment,
     ProjectSearchView,
     Rename,
     SearchWithinRange,
@@ -2268,7 +2270,55 @@ impl DisplaySnapshot {
         DisplayRow(longest_row.0)
     }
 
+    /// Whether a fold starts on this row. As in PhpStorm, a block whose brace is on
+    /// its own line folds from the header above the brace.
     pub fn starts_indent(&self, buffer_row: MultiBufferRow) -> bool {
+        if self.brace_row_below(buffer_row).is_some() {
+            return true;
+        }
+        if let Some(previous_row) = buffer_row.0.checked_sub(1)
+            && self.brace_row_below(MultiBufferRow(previous_row)).is_some()
+        {
+            return false;
+        }
+        self.has_deeper_lines_below(buffer_row)
+    }
+
+    /// The row of a lone `{` that opens the block headed by `buffer_row`.
+    fn brace_row_below(&self, buffer_row: MultiBufferRow) -> Option<MultiBufferRow> {
+        let brace_row = MultiBufferRow(buffer_row.0 + 1);
+        if brace_row > self.buffer_snapshot().max_row() {
+            return None;
+        }
+        let header_indent = self.line_indent_for_buffer_row(buffer_row);
+        let brace_indent = self.line_indent_for_buffer_row(brace_row);
+        if header_indent.is_line_blank()
+            || brace_indent.raw_len() != header_indent.raw_len()
+            || self.trimmed_line(brace_row) != "{"
+        {
+            return None;
+        }
+        let header = self.trimmed_line(buffer_row);
+        if header.ends_with([';', '{', '}', ','])
+            || header.ends_with("*/")
+            || header.starts_with("//")
+        {
+            return None;
+        }
+        self.has_deeper_lines_below(brace_row).then_some(brace_row)
+    }
+
+    fn trimmed_line(&self, buffer_row: MultiBufferRow) -> String {
+        let snapshot = self.buffer_snapshot();
+        let end = Point::new(buffer_row.0, snapshot.line_len(buffer_row));
+        snapshot
+            .text_for_range(Point::new(buffer_row.0, 0)..end)
+            .collect::<String>()
+            .trim()
+            .to_string()
+    }
+
+    fn has_deeper_lines_below(&self, buffer_row: MultiBufferRow) -> bool {
         let max_row = self.buffer_snapshot().max_row();
         if buffer_row >= max_row {
             return false;
@@ -2316,6 +2366,24 @@ impl DisplaySnapshot {
         None
     }
 
+    /// Like [`Self::closing_bracket_indent_len`] for files without a language, where
+    /// only a bracket pairing with the one that ends the first line counts.
+    fn matching_closer_indent_len(
+        &self,
+        first_row: MultiBufferRow,
+        closing_row: MultiBufferRow,
+    ) -> Option<u32> {
+        let closer = match self.trimmed_line(first_row).chars().last()? {
+            '(' => ')',
+            '[' => ']',
+            '{' => '}',
+            _ => return None,
+        };
+        self.trimmed_line(closing_row)
+            .starts_with(closer)
+            .then(|| self.line_indent_for_buffer_row(closing_row).raw_len())
+    }
+
     #[instrument(skip_all)]
     pub fn crease_for_buffer_row(&self, buffer_row: MultiBufferRow) -> Option<Crease<Point>> {
         let start =
@@ -2358,7 +2426,9 @@ impl DisplaySnapshot {
             && self.starts_indent(MultiBufferRow(start.row))
             && !self.is_line_folded(MultiBufferRow(start.row))
         {
-            let start_line_indent = self.line_indent_for_buffer_row(buffer_row);
+            let brace_row = self.brace_row_below(buffer_row);
+            let block_row = brace_row.unwrap_or(buffer_row);
+            let start_line_indent = self.line_indent_for_buffer_row(block_row);
             let snapshot = self.buffer_snapshot();
             let max_point = snapshot.max_point();
             let mut closing_row = None;
@@ -2375,7 +2445,7 @@ impl DisplaySnapshot {
                     .map(|(_, range)| range.end)
             };
 
-            for row in (buffer_row.0 + 1)..=max_point.row {
+            for row in (block_row.0 + 1)..=max_point.row {
                 let line_indent = self.line_indent_for_buffer_row(MultiBufferRow(row));
                 if !line_indent.is_line_blank()
                     && line_indent.raw_len() <= start_line_indent.raw_len()
@@ -2408,8 +2478,22 @@ impl DisplaySnapshot {
                 Point::new(row, self.buffer_snapshot().line_len(MultiBufferRow(row)))
             };
 
-            let end = if let Some(row) = closing_row {
-                if let Some(indent_len) = self.closing_bracket_indent_len(row) {
+            // The `{` above was folded away, so its `}` goes with it.
+            let closing_brace_end = brace_row.and(closing_row).and_then(|row| {
+                let indent_len = self
+                    .line_indent_for_buffer_row(MultiBufferRow(row))
+                    .raw_len();
+                (snapshot.chars_at(Point::new(row, indent_len)).next() == Some('}'))
+                    .then(|| Point::new(row, indent_len + 1))
+            });
+
+            let end = if let Some(end) = closing_brace_end {
+                end
+            } else if let Some(row) = closing_row {
+                if let Some(indent_len) = self
+                    .closing_bracket_indent_len(row)
+                    .or_else(|| self.matching_closer_indent_len(block_row, MultiBufferRow(row)))
+                {
                     // Include newline and whitespace before closing delimiter,
                     // so it appears on the same display line as the fold placeholder
                     Point::new(row, indent_len)

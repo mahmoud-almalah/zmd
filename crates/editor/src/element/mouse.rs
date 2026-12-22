@@ -176,7 +176,20 @@ impl EditorElement {
             indicator.is_active && start_row == valid_point.row()
         });
 
+        // As in PhpStorm, only the line number itself offers to add a breakpoint.
+        let over_breakpoint_column = !editor.gutter_dimensions.line_numbers_lead || {
+            let numbers_left = gutter_hitbox.bounds.left()
+                + editor
+                    .gutter_dimensions
+                    .git_blame_entries_width
+                    .unwrap_or_default();
+            let numbers_right =
+                gutter_hitbox.bounds.right() - editor.gutter_dimensions.right_padding;
+            (numbers_left..numbers_right).contains(&event.position.x)
+        };
+
         let gutter_hover_button = if gutter_hovered
+            && over_breakpoint_column
             && !is_on_diff_review_button_row
             && split_side != Some(SplitSide::Left)
         {
@@ -800,7 +813,8 @@ impl EditorElement {
         cx: &mut Context<Editor>,
     ) {
         if position_map.gutter_hitbox.is_hovered(window) {
-            let gutter_right_padding = editor.gutter_dimensions.right_padding;
+            let gutter_right_padding = editor.gutter_dimensions.right_padding
+                - editor.gutter_dimensions.trailing_buttons_width;
             let hitbox = &position_map.gutter_hitbox;
 
             if event.position.x <= hitbox.bounds.right() - gutter_right_padding

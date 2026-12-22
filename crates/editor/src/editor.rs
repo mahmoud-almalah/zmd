@@ -41,6 +41,7 @@ mod lsp_ext;
 mod mouse_context_menu;
 pub mod movement;
 mod persistence;
+mod rendered_doc_comments;
 mod runnables;
 mod rust_analyzer_ext;
 pub mod scroll;
@@ -1150,6 +1151,9 @@ pub struct Editor {
     bookmarks_tab_subscription: Option<Subscription>,
     breakpoint_store: Option<Entity<BreakpointStore>>,
     gutter_hover_button: (Option<GutterHoverButton>, Option<Task<()>>),
+    rendered_doc_comments: Vec<rendered_doc_comments::RenderedDocComment>,
+    /// The fold whose content is being previewed because the pointer is over it.
+    hovered_fold: Option<Range<Anchor>>,
     pub(crate) gutter_diff_review_indicator: (Option<PhantomDiffReviewIndicator>, Option<Task<()>>),
     pub(crate) diff_review_drag_state: Option<DiffReviewDragState>,
     /// Active diff review overlays. Multiple overlays can be open simultaneously
@@ -1288,6 +1292,10 @@ pub struct GutterDimensions {
     pub width: Pixels,
     pub margin: Pixels,
     pub git_blame_entries_width: Option<Pixels>,
+    /// Whether line numbers sit at the left edge of the gutter, followed by a separator.
+    pub line_numbers_lead: bool,
+    /// Room for gutter buttons after the line numbers. Zero when they sit before the numbers.
+    pub trailing_buttons_width: Pixels,
 }
 
 impl GutterDimensions {
@@ -2021,13 +2029,50 @@ impl Editor {
             constrain_width: false,
             render: Arc::new(move |fold_id, fold_range, cx| {
                 let editor = editor.clone();
-                FoldPlaceholder::fold_element(fold_id, cx)
+                let hover_editor = editor.clone();
+                let hover_range = fold_range.clone();
+                // Braces that sat on their own lines are folded away with the block.
+                let hides_braces = editor
+                    .upgrade()
+                    .map(|editor| {
+                        let folded_text = editor
+                            .read(cx)
+                            .buffer
+                            .read(cx)
+                            .snapshot(cx)
+                            .text_for_range(fold_range.clone())
+                            .collect::<String>();
+                        folded_text.trim_start().starts_with('{') && folded_text.ends_with('}')
+                    })
+                    .unwrap_or(false);
+                let settings = ThemeSettings::get_global(cx);
+                let colors = cx.theme().colors();
+                div()
+                    .id(fold_id)
+                    .font(settings.buffer_font.clone())
+                    .text_color(colors.text_muted)
+                    .bg(colors.element_active)
+                    .rounded_xs()
+                    .size_full()
                     .cursor_pointer()
-                    .child("⋯")
+                    .child(if hides_braces { "{...}" } else { "..." })
+                    .on_hover(move |hovered, _, cx| {
+                        hover_editor
+                            .update(cx, |editor, cx| {
+                                if *hovered {
+                                    editor.hovered_fold = Some(hover_range.clone());
+                                } else if editor.hovered_fold.as_ref() == Some(&hover_range) {
+                                    editor.hovered_fold = None;
+                                }
+                                cx.notify();
+                            })
+                            .ok();
+                    })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _window, cx| {
                         editor
                             .update(cx, |editor, cx| {
+                                editor.hovered_fold = None;
                                 editor.unfold_ranges(
                                     &[fold_range.start..fold_range.end],
                                     true,
@@ -2524,6 +2569,8 @@ impl Editor {
             bookmarks_tab_subscription: None,
             breakpoint_store,
             gutter_hover_button: (None, None),
+            rendered_doc_comments: Vec::new(),
+            hovered_fold: None,
             gutter_diff_review_indicator: (None, None),
             diff_review_drag_state: None,
             diff_review_overlays: Vec::new(),
@@ -2735,6 +2782,7 @@ impl Editor {
                 editor.register_buffer(buffer.read(cx).remote_id(), cx);
             }
             editor.report_editor_event(ReportEditorEvent::EditorOpened, None, cx);
+            editor.refresh_comment_colors(cx);
         }
 
         editor
@@ -10096,6 +10144,8 @@ impl Editor {
             } => {
                 self.scrollbar_marker_state.dirty = true;
                 self.active_indent_guides_state.dirty = true;
+                self.discard_stale_rendered_doc_comments(cx);
+                self.refresh_comment_colors(cx);
                 self.fit_gutter_line_number_width(false, cx);
                 self.refresh_active_diagnostics(cx);
                 self.refresh_code_actions_for_selection(window, cx);
@@ -10520,6 +10570,7 @@ impl Editor {
             self.colorize_brackets(true, cx);
         }
 
+        self.refresh_comment_colors(cx);
         self.invalidate_semantic_tokens(None);
         self.refresh_semantic_tokens(None, false, cx);
         self.refresh_outline_symbols_at_cursor(cx);
@@ -12553,9 +12604,20 @@ impl EditorSnapshot {
                     });
 
             let is_singleton = self.buffer_snapshot().is_singleton();
+            // Multibuffers keep their controls in the left padding, so only files get
+            // PhpStorm's layout: numbers first, then gutter buttons and folds.
+            let line_numbers_lead = is_singleton && show_line_numbers;
+            let trailing_buttons_width =
+                if line_numbers_lead && (show_runnables || show_breakpoints || show_bookmarks) {
+                    ch_width * 5.0
+                } else {
+                    px(0.)
+                };
 
             let left_padding = git_blame_entries_width.unwrap_or(Pixels::ZERO)
-                + if !is_singleton {
+                + if line_numbers_lead {
+                    ch_width * 1.5
+                } else if !is_singleton {
                     ch_width * 4.0
                 // runnables, breakpoints and bookmarks are shown in the same place
                 // if all three are there only the runnable is shown
@@ -12571,7 +12633,7 @@ impl EditorSnapshot {
 
             let shows_folds = is_singleton && gutter_settings.folds;
 
-            let right_padding = if shows_folds && show_line_numbers {
+            let fold_padding = if shows_folds && show_line_numbers {
                 ch_width * 4.0
             } else if shows_folds || (!is_singleton && show_line_numbers) {
                 ch_width * 3.0
@@ -12580,8 +12642,11 @@ impl EditorSnapshot {
             } else {
                 px(0.)
             };
+            let right_padding = fold_padding + trailing_buttons_width;
 
             GutterDimensions {
+                line_numbers_lead,
+                trailing_buttons_width,
                 left_padding,
                 right_padding,
                 width: line_gutter_width + left_padding + right_padding,

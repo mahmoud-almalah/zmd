@@ -917,6 +917,8 @@ actions!(
         ToggleInlineValues,
         /// Toggles inline diagnostics display.
         ToggleInlineDiagnostics,
+        /// Toggles the rendered view of the doc comment at or above the cursor.
+        ToggleRenderedView,
         /// Toggles edit prediction feature.
         ToggleEditPrediction,
         /// Toggles line numbers display.

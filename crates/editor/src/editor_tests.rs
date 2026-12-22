@@ -1539,11 +1539,9 @@ fn test_fold_action_without_language(cx: &mut TestAppContext) {
                         1
                     }
 
-                    fn b() {⋯
-                    }
+                    fn b() {⋯}
 
-                    fn c() {⋯
-                    }
+                    fn c() {⋯}
                 }
             "
             .unindent(),
@@ -1553,8 +1551,7 @@ fn test_fold_action_without_language(cx: &mut TestAppContext) {
         assert_eq!(
             editor.display_text(cx),
             "
-                impl Foo {⋯
-                }
+                impl Foo {⋯}
             "
             .unindent(),
         );
@@ -1570,11 +1567,9 @@ fn test_fold_action_without_language(cx: &mut TestAppContext) {
                         1
                     }
 
-                    fn b() {⋯
-                    }
+                    fn b() {⋯}
 
-                    fn c() {⋯
-                    }
+                    fn c() {⋯}
                 }
             "
             .unindent(),
@@ -1792,13 +1787,13 @@ async fn test_fold_with_unindented_multiline_raw_string(cx: &mut TestAppContext)
 
     cx.update_buffer(|buffer, cx| buffer.set_language(Some(language), cx));
     cx.set_state(indoc! {"
-        fn main() {
+        ˇfn main() {
             let s = r#\"
         a
         b
         c
         \"#;
-        }ˇ
+        }
     "});
 
     cx.update_editor(|editor, window, cx| {
@@ -1806,8 +1801,7 @@ async fn test_fold_with_unindented_multiline_raw_string(cx: &mut TestAppContext)
         assert_eq!(
             editor.display_text(cx),
             indoc! {"
-                fn main() {⋯
-                }
+                fn main() {⋯}
             "},
         );
     });
@@ -1872,12 +1866,12 @@ async fn test_fold_with_unindented_multiline_block_comment(cx: &mut TestAppConte
 
     cx.update_buffer(|buffer, cx| buffer.set_language(Some(language), cx));
     cx.set_state(indoc! {"
-        fn main() {
+        ˇfn main() {
             let x = 1;
             /*
         unindented comment line
             */
-        }ˇ
+        }
     "});
 
     cx.update_editor(|editor, window, cx| {
@@ -1885,8 +1879,7 @@ async fn test_fold_with_unindented_multiline_block_comment(cx: &mut TestAppConte
         assert_eq!(
             editor.display_text(cx),
             indoc! {"
-                fn main() {⋯
-                }
+                fn main() {⋯}
             "},
         );
     });
@@ -2021,8 +2014,7 @@ async fn test_fold_preserves_top_level_comments_between_rust_functions(cx: &mut 
         assert_eq!(
             editor.display_text(cx),
             indoc! {"
-                fn foo() {⋯
-                }
+                fn foo() {⋯}
 
 
                 // SECTION SEPARATOR
@@ -38718,16 +38710,20 @@ fn hover_over_gutter_row_zero(cx: &mut EditorTestContext) {
         let _ = window.draw(cx);
     });
 
-    let gutter_bounds = cx.update_editor(|editor, _, _| {
-        editor
+    let (gutter_bounds, right_padding) = cx.update_editor(|editor, _, _| {
+        let gutter_bounds = editor
             .last_position_map
             .as_ref()
             .expect("expected editor position map")
             .gutter_hitbox
-            .bounds
+            .bounds;
+        (gutter_bounds, editor.gutter_dimensions.right_padding)
     });
 
-    let hover_position = gutter_bounds.center();
+    let hover_position = point(
+        gutter_bounds.right() - right_padding - px(1.),
+        gutter_bounds.center().y,
+    );
     cx.simulate_mouse_move(hover_position, None, Modifiers::none());
 }
 
@@ -53247,4 +53243,200 @@ fn completion_menu_state(cx: &mut EditorLspTestContext) -> Vec<String> {
             })
             .collect()
     })
+}
+
+#[gpui::test]
+async fn test_toggle_rendered_view(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let mut cx = EditorTestContext::new(cx).await;
+    cx.set_state(indoc! {"
+        <?php
+
+        /**
+         * Sends a login coˇde.
+         */
+        final class RequestLoginCode {}
+    "});
+
+    cx.dispatch_action(ToggleRenderedView);
+    cx.update(|window, cx| {
+        window.refresh();
+        let _ = window.draw(cx);
+    });
+    let display_text = cx.update_editor(|editor, _, cx| editor.display_text(cx));
+    assert!(
+        !display_text.contains("Sends a login code"),
+        "{display_text:?}"
+    );
+    cx.assert_editor_state(indoc! {"
+        <?php
+
+        /**
+         * Sends a login code.
+         */
+        ˇfinal class RequestLoginCode {}
+    "});
+
+    // The cursor now sits below the comment, which the same action brings back.
+    cx.dispatch_action(ToggleRenderedView);
+    let display_text = cx.update_editor(|editor, _, cx| editor.display_text(cx));
+    assert!(
+        display_text.contains("Sends a login code"),
+        "{display_text:?}"
+    );
+
+    cx.dispatch_action(ToggleRenderedView);
+    cx.update_editor(|editor, _, cx| {
+        let offset = editor.text(cx).find("login").unwrap();
+        editor.edit(
+            [(MultiBufferOffset(offset)..MultiBufferOffset(offset), "new ")],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let display_text = cx.update_editor(|editor, _, cx| editor.display_text(cx));
+    assert!(
+        display_text.contains("Sends a new login code"),
+        "{display_text:?}"
+    );
+}
+
+#[gpui::test]
+async fn test_gutter_hover_button_only_over_line_numbers(cx: &mut TestAppContext) {
+    let mut cx = build_gutter_hover_test_editor(true, cx).await;
+    cx.update(|window, cx| {
+        window.refresh();
+        let _ = window.draw(cx);
+    });
+    let gutter_bounds = cx.update_editor(|editor, _, _| {
+        editor
+            .last_position_map
+            .as_ref()
+            .expect("expected editor position map")
+            .gutter_hitbox
+            .bounds
+    });
+
+    cx.simulate_mouse_move(
+        point(gutter_bounds.right() - px(1.), gutter_bounds.center().y),
+        None,
+        Modifiers::none(),
+    );
+    cx.update_editor(|editor, _, _| assert!(editor.gutter_hover_button.0.is_none()));
+}
+
+#[gpui::test]
+async fn test_fold_block_with_brace_on_its_own_line(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let mut cx = EditorTestContext::new(cx).await;
+    cx.set_state(indoc! {"
+        function handle(): void
+        {
+            ˇreturn;
+        }
+    "});
+
+    cx.update_editor(|editor, window, cx| {
+        let snapshot = editor.display_snapshot(cx);
+        assert!(snapshot.starts_indent(MultiBufferRow(0)));
+        assert!(!snapshot.starts_indent(MultiBufferRow(1)));
+        editor.fold_at(MultiBufferRow(0), window, cx);
+    });
+    cx.update(|window, cx| {
+        window.refresh();
+        let _ = window.draw(cx);
+    });
+    let display_text = cx.update_editor(|editor, _, cx| editor.display_text(cx));
+    assert_eq!(display_text, "function handle(): void⋯\n");
+
+    // The header ends at column 23, where the placeholder starts.
+    let (placeholder, away) = cx.update_editor(|editor, _, _| {
+        let position_map = editor
+            .last_position_map
+            .as_ref()
+            .expect("expected editor position map");
+        let bounds = position_map.text_hitbox.bounds;
+        let placeholder = point(
+            bounds.left() + position_map.em_advance * 23.5,
+            bounds.top() + position_map.line_height / 2.,
+        );
+        (placeholder, point(placeholder.x, bounds.bottom() - px(1.)))
+    });
+    cx.simulate_mouse_move(placeholder, None, Modifiers::none());
+    cx.update(|window, cx| {
+        window.refresh();
+        let _ = window.draw(cx);
+    });
+    cx.update_editor(|editor, _, _| assert!(editor.hovered_fold.is_some()));
+
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    cx.update_editor(|editor, _, _| assert!(editor.hovered_fold.is_none()));
+}
+
+#[gpui::test]
+async fn test_fold_keeps_closing_bracket_on_the_folded_line(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let mut cx = EditorTestContext::new(cx).await;
+    cx.set_state(indoc! {"
+        create([
+            ˇ'phone' => $phone,
+        ]);
+    "});
+
+    let display_text = cx.update_editor(|editor, window, cx| {
+        editor.fold_at(MultiBufferRow(0), window, cx);
+        editor.display_text(cx)
+    });
+    assert_eq!(display_text, "create([⋯]);\n");
+}
+
+#[gpui::test]
+async fn test_php_doc_comments_are_colored_apart(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        path!("/a"),
+        json!({ "main.php": "<?php\n/**\n * Docs\n */\n// note\n" }),
+    )
+    .await;
+    let project = Project::test(fs, [path!("/a").as_ref()], cx).await;
+    let worktree_id = project.read_with(cx, |project, cx| {
+        project.worktrees(cx).next().unwrap().read(cx).id()
+    });
+    let buffer = project
+        .update(cx, |project, cx| {
+            project.open_buffer((worktree_id, rel_path("main.php")), cx)
+        })
+        .await
+        .unwrap();
+    cx.update(|cx| {
+        let mut theme = cx.theme().as_ref().clone();
+        theme.styles.syntax = Arc::new(SyntaxTheme::new_test([
+            ("comment", Hsla::red()),
+            ("comment.doc", Hsla::green()),
+        ]));
+        GlobalTheme::update_theme(cx, Arc::new(theme));
+    });
+
+    let (editor, cx) = cx.add_window_view(|window, cx| {
+        build_editor_with_project(
+            project,
+            MultiBuffer::build_from_buffer(buffer, cx),
+            window,
+            cx,
+        )
+    });
+
+    editor.update(cx, |editor, cx| {
+        let highlighted = |key| {
+            editor
+                .display_map
+                .read(cx)
+                .text_highlights(key)
+                .map(|(_, ranges)| ranges.len())
+        };
+        assert_eq!(highlighted(HighlightKey::DocComment), Some(3));
+        assert_eq!(highlighted(HighlightKey::PlainComment), Some(1));
+    });
 }

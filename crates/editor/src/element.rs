@@ -31,7 +31,7 @@ use crate::{
         self, HOVER_POPOVER_GAP, MIN_POPOVER_CHARACTER_WIDTH, MIN_POPOVER_LINE_HEIGHT,
         POPOVER_RIGHT_OFFSET,
     },
-    inlay_hint_settings,
+    inlay_hint_settings, rendered_doc_comments,
     scroll::{
         ActiveScrollbarState, ScrollOffset, ScrollPixelOffset, ScrollbarThumbState,
         scroll_amount::ScrollAmount,
@@ -609,6 +609,7 @@ impl EditorElement {
         register_action(editor, window, Editor::toggle_line_numbers);
         register_action(editor, window, Editor::toggle_relative_line_numbers);
         register_action(editor, window, Editor::toggle_indent_guides);
+        register_action(editor, window, Editor::toggle_rendered_view);
         register_action(editor, window, Editor::toggle_inline_values);
         register_action(editor, window, Editor::toggle_edit_predictions);
         if editor.read(cx).lsp_data_enabled() {
@@ -1834,7 +1835,8 @@ impl EditorElement {
 
                 let display_row = DisplayRow(start_row.0 + ix as u32);
                 let position = point(
-                    gutter_dimensions.width - gutter_dimensions.right_padding,
+                    gutter_dimensions.width - gutter_dimensions.right_padding
+                        + gutter_dimensions.trailing_buttons_width,
                     line_height * (display_row.as_f64() - scroll_position.y) as f32,
                 );
                 let centering_offset = point(
@@ -1933,6 +1935,7 @@ impl EditorElement {
                         gutter_hitbox.bounds,
                         hunk,
                         snapshot,
+                        self.editor.read(cx).gutter_dimensions.line_numbers_lead,
                         cx,
                     );
                     *hitbox = Some(window.insert_hitbox(hunk_bounds, HitboxBehavior::BlockMouse));
@@ -2363,6 +2366,93 @@ impl EditorElement {
         }
     }
 
+    /// Shows the lines a hovered fold hides, in a box below the folded line.
+    fn layout_fold_preview(
+        &self,
+        snapshot: &EditorSnapshot,
+        hitbox: &Hitbox,
+        gutter_dimensions: &GutterDimensions,
+        scroll_position: gpui::Point<ScrollOffset>,
+        line_height: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(range) = self.editor.read(cx).hovered_fold.clone() else {
+            return;
+        };
+        let buffer_snapshot = snapshot.buffer_snapshot();
+        let start = range.start.to_point(buffer_snapshot);
+        let end = range.end.to_point(buffer_snapshot);
+        if end.row <= start.row || !snapshot.is_line_folded(MultiBufferRow(start.row)) {
+            return;
+        }
+
+        let fold_row = start.to_display_point(&snapshot.display_snapshot).row();
+        let top = hitbox.top()
+            + Pixels::from(
+                (fold_row.as_f64() + 1. - scroll_position.y) * ScrollPixelOffset::from(line_height),
+            );
+        let fitting_lines = ((hitbox.bottom() - top) / line_height).floor().max(1.) as u32;
+        let first_row = start.row + 1;
+        let last_row = end.row.min(start.row + fitting_lines);
+
+        let colors = cx.theme().colors();
+        let number_width = gutter_dimensions.width - gutter_dimensions.right_padding;
+        let text_indent = gutter_dimensions.right_padding + gutter_dimensions.margin;
+        let lines = (first_row..=last_row).map(|row| {
+            let line_end = Point::new(row, buffer_snapshot.line_len(MultiBufferRow(row)));
+            let mut text = String::new();
+            let mut highlights = Vec::new();
+            for chunk in buffer_snapshot.chunks(
+                Point::new(row, 0)..line_end,
+                LanguageAwareStyling {
+                    tree_sitter: true,
+                    diagnostics: false,
+                },
+            ) {
+                let chunk_start = text.len();
+                text.push_str(&chunk.text.replace('\t', "    "));
+                if let Some(style) = chunk
+                    .syntax_highlight_id
+                    .and_then(|id| self.style.syntax.get(id).cloned())
+                {
+                    highlights.push((chunk_start..text.len(), style));
+                }
+            }
+
+            h_flex()
+                .h(line_height)
+                .whitespace_nowrap()
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .w(number_width)
+                        .justify_end()
+                        .text_color(colors.editor_line_number)
+                        .when(gutter_dimensions.line_numbers_lead, |this| {
+                            this.child((row + 1).to_string())
+                        }),
+                )
+                .child(div().flex_none().w(text_indent))
+                .child(StyledText::new(text).with_highlights(highlights))
+        });
+
+        let mut element = v_flex()
+            .w(hitbox.size.width - px(14.))
+            .overflow_hidden()
+            .font(self.style.text.font())
+            .text_size(self.style.text.font_size)
+            .text_color(self.style.text.color)
+            .line_height(line_height)
+            .bg(colors.editor_background)
+            .border_1()
+            .border_color(colors.editor_line_number)
+            .children(lines)
+            .into_any_element();
+        element.layout_as_root(AvailableSpace::min_size(), window, cx);
+        window.defer_draw(element, point(hitbox.left(), top), 2, None);
+    }
+
     fn layout_blame_entries(
         &self,
         buffer_rows: &[RowInfo],
@@ -2644,6 +2734,40 @@ impl EditorElement {
         })
     }
 
+    fn layout_doc_comment_toggles(
+        &self,
+        gutter: &Gutter,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        if self.split_side == Some(SplitSide::Left) {
+            return Vec::new();
+        }
+
+        self.editor.update(cx, |editor, cx| {
+            let buffer_snapshot = gutter.snapshot.buffer_snapshot();
+            gutter
+                .row_infos
+                .iter()
+                .enumerate()
+                .filter_map(|(ix, row_info)| {
+                    let buffer_row = row_info.buffer_row?;
+                    rendered_doc_comments::doc_comment_end_row(buffer_snapshot, buffer_row)?;
+                    gutter.layout_item_skipping_folds(
+                        DisplayRow(gutter.range.start.0 + ix as u32),
+                        |cx, _| {
+                            editor
+                                .render_doc_comment_toggle(buffer_row, cx)
+                                .into_any_element()
+                        },
+                        window,
+                        cx,
+                    )
+                })
+                .collect_vec()
+        })
+    }
+
     fn layout_gutter_hover_button(
         &self,
         gutter: &Gutter,
@@ -2657,7 +2781,7 @@ impl EditorElement {
         }
 
         self.editor.update(cx, |editor, cx| {
-            gutter.layout_item_skipping_folds(
+            gutter.layout_breakpoint(
                 row,
                 |cx, window| {
                     editor
@@ -2685,7 +2809,7 @@ impl EditorElement {
             breakpoints
                 .iter()
                 .filter_map(|(row, (text_anchor, bp, state))| {
-                    gutter.layout_item_skipping_folds(
+                    gutter.layout_breakpoint(
                         *row,
                         |cx, _| {
                             editor
@@ -2904,6 +3028,7 @@ impl EditorElement {
         gutter: &Gutter<'_>,
         active_rows: &BTreeMap<DisplayRow, LineHighlightSpec>,
         current_selection_head: Option<DisplayRow>,
+        replaced_rows: &HashSet<DisplayRow>,
         window: &mut Window,
         cx: &mut App,
     ) -> Arc<HashMap<MultiBufferRow, LineNumberLayout>> {
@@ -2937,6 +3062,9 @@ impl EditorElement {
             .enumerate()
             .flat_map(|(ix, row_info)| {
                 let display_row = DisplayRow(gutter.range.start.0 + ix as u32);
+                if replaced_rows.contains(&display_row) {
+                    return None;
+                }
                 line_number.clear();
                 let non_relative_number = if relative.wrapped() {
                     row_info.buffer_row.or(row_info.wrapped_buffer_row)? + 1
@@ -3030,6 +3158,10 @@ impl EditorElement {
             && snapshot.display_snapshot.companion_snapshot().is_none()
             && self.editor.read(cx).buffer_kind(cx) == ItemBufferKind::Singleton;
         if include_fold_statuses {
+            let rendered_comment_rows = self
+                .editor
+                .read(cx)
+                .rendered_doc_comment_rows(snapshot.buffer_snapshot());
             row_infos
                 .iter()
                 .enumerate()
@@ -3038,6 +3170,9 @@ impl EditorElement {
                         return None;
                     }
                     let row = info.multibuffer_row?;
+                    if rendered_comment_rows.contains(&row.0) {
+                        return None;
+                    }
                     let display_row = DisplayRow(rows.start.0 + ix as u32);
                     let active = active_rows.contains_key(&display_row);
 
@@ -5305,7 +5440,20 @@ impl EditorElement {
                     ));
                 }
             }
-        })
+        });
+
+        if self.editor.read(cx).gutter_dimensions.line_numbers_lead {
+            window.paint_layer(|window| {
+                let gutter = layout.gutter_hitbox.bounds;
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(gutter.right() - px(1.), gutter.top()),
+                        size(px(1.), gutter.size.height),
+                    ),
+                    cx.theme().colors().editor_indent_guide,
+                ));
+            });
+        }
     }
 
     fn paint_indent_guides(
@@ -5469,6 +5617,7 @@ impl EditorElement {
                             layout.gutter_hitbox.bounds,
                             hunk,
                             &layout.position_map.snapshot,
+                            self.editor.read(cx).gutter_dimensions.line_numbers_lead,
                             cx,
                         );
                         Some((
@@ -5591,10 +5740,19 @@ impl EditorElement {
         gutter_bounds: Bounds<Pixels>,
         hunk: &DisplayDiffHunk,
         snapshot: &EditorSnapshot,
+        line_numbers_lead: bool,
         cx: &App,
     ) -> Bounds<Pixels> {
         let scroll_top = scroll_position.y * ScrollPixelOffset::from(line_height);
         let gutter_strip_width = Self::gutter_strip_width(line_height, cx);
+        // PhpStorm draws the strip between the numbers and the code, against the separator.
+        let strip_x = |width: Pixels| {
+            if line_numbers_lead {
+                gutter_bounds.size.width - width - px(1.)
+            } else {
+                px(0.)
+            }
+        };
 
         match hunk {
             DisplayDiffHunk::Folded { display_row, .. } => {
@@ -5602,7 +5760,8 @@ impl EditorElement {
                     - scroll_top)
                     .into();
                 let end_y = start_y + line_height;
-                let highlight_origin = gutter_bounds.origin + point(px(0.), start_y);
+                let highlight_origin =
+                    gutter_bounds.origin + point(strip_x(gutter_strip_width), start_y);
                 let highlight_size = size(gutter_strip_width, end_y - start_y);
                 Bounds::new(highlight_origin, highlight_size)
             }
@@ -5624,7 +5783,7 @@ impl EditorElement {
                         EditorSettings::get_global(cx).gutter.git_gutter_width,
                         line_height,
                     );
-                    let highlight_origin = gutter_bounds.origin + point(px(0.), start_y);
+                    let highlight_origin = gutter_bounds.origin + point(strip_x(width), start_y);
                     let highlight_size = size(width, end_y - start_y);
                     Bounds::new(highlight_origin, highlight_size)
                 } else {
@@ -5658,7 +5817,8 @@ impl EditorElement {
                             - scroll_top,
                     );
 
-                    let highlight_origin = gutter_bounds.origin + point(px(0.), start_y);
+                    let highlight_origin =
+                        gutter_bounds.origin + point(strip_x(gutter_strip_width), start_y);
                     let highlight_size = size(gutter_strip_width, end_y - start_y);
                     Bounds::new(highlight_origin, highlight_size)
                 }
@@ -6261,13 +6421,9 @@ impl EditorElement {
                                 cx.theme().colors().scrollbar_thumb_background
                             }
                         };
-                        window.paint_quad(quad(
-                            thumb_bounds,
-                            Corners::default(),
-                            scrollbar_thumb_color,
-                            scrollbar_edges,
-                            cx.theme().colors().scrollbar_thumb_border,
-                            BorderStyle::Solid,
+                        let pill_bounds = ui::scrollbar_pill_bounds(thumb_bounds, axis);
+                        window.paint_quad(fill(pill_bounds, scrollbar_thumb_color).corner_radii(
+                            Corners::all(Pixels::MAX).clamp_radii_for_quad_size(pill_bounds.size),
                         ));
 
                         if any_scrollbar_dragged {
@@ -7103,6 +7259,34 @@ impl Gutter<'_> {
         self.layout_item(display_row, render_item, window, cx)
     }
 
+    /// Like [`Self::layout_item_skipping_folds`], but in PhpStorm's layout the breakpoint
+    /// takes the place of the line number.
+    fn layout_breakpoint(
+        &self,
+        display_row: DisplayRow,
+        render_item: impl Fn(&mut Context<'_, Editor>, &mut Window) -> AnyElement,
+        window: &mut Window,
+        cx: &mut Context<'_, Editor>,
+    ) -> Option<AnyElement> {
+        let row = MultiBufferRow(
+            DisplayPoint::new(display_row, 0)
+                .to_point(self.snapshot)
+                .row,
+        );
+        if self.snapshot.is_line_folded(row) || !self.can_hold_item(display_row) {
+            return None;
+        }
+
+        let button = render_item(cx, window);
+        Some(self.prepaint_button_in_column(
+            button,
+            display_row,
+            self.dimensions.line_numbers_lead,
+            window,
+            cx,
+        ))
+    }
+
     fn layout_item(
         &self,
         display_row: DisplayRow,
@@ -7110,20 +7294,7 @@ impl Gutter<'_> {
         window: &mut Window,
         cx: &mut Context<'_, Editor>,
     ) -> Option<AnyElement> {
-        if !self.range.contains(&display_row) {
-            return None;
-        }
-
-        if self
-            .row_infos
-            .get((display_row.0.saturating_sub(self.range.start.0)) as usize)
-            .is_some_and(|row_info| {
-                row_info.expand_info.is_some()
-                    || row_info
-                        .diff_status
-                        .is_some_and(|status| status.is_deleted())
-            })
-        {
+        if !self.can_hold_item(display_row) {
             return None;
         }
 
@@ -7131,10 +7302,34 @@ impl Gutter<'_> {
         Some(button)
     }
 
+    fn can_hold_item(&self, display_row: DisplayRow) -> bool {
+        self.range.contains(&display_row)
+            && !self
+                .row_infos
+                .get((display_row.0.saturating_sub(self.range.start.0)) as usize)
+                .is_some_and(|row_info| {
+                    row_info.expand_info.is_some()
+                        || row_info
+                            .diff_status
+                            .is_some_and(|status| status.is_deleted())
+                })
+    }
+
     fn prepaint_button(
+        &self,
+        button: AnyElement,
+        row: DisplayRow,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        self.prepaint_button_in_column(button, row, false, window, cx)
+    }
+
+    fn prepaint_button_in_column(
         &self,
         mut button: AnyElement,
         row: DisplayRow,
+        over_line_number: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -7146,7 +7341,15 @@ impl Gutter<'_> {
         let git_gutter_width = EditorElement::gutter_strip_width(self.line_height, cx)
             + self.dimensions.git_blame_entries_width.unwrap_or_default();
 
-        let x = git_gutter_width + px(2.);
+        let x = if over_line_number {
+            self.dimensions.width - self.dimensions.right_padding - indicator_size.width
+        } else if self.dimensions.trailing_buttons_width > px(0.) {
+            self.dimensions.width - self.dimensions.right_padding
+                + (self.dimensions.trailing_buttons_width - indicator_size.width - px(1.))
+                    .max(px(0.))
+        } else {
+            git_gutter_width + px(2.)
+        };
 
         let mut y = Pixels::from(
             (row.as_f64() - self.scroll_position.y) * ScrollPixelOffset::from(self.line_height),
@@ -9236,9 +9439,55 @@ impl Element for EditorElement {
                     });
 
                     for (display_row, (_, bp, state)) in &breakpoint_rows {
-                        if bp.is_enabled() && state.is_none_or(|s| s.verified) {
+                        if !bp.is_enabled() || state.is_some_and(|s| !s.verified) {
+                            continue;
+                        }
+                        if gutter_dimensions.line_numbers_lead {
+                            // PhpStorm tints the code of a breakpoint line, not its gutter.
+                            highlighted_rows
+                                .entry(*display_row)
+                                .or_insert_with(|| LineHighlight {
+                                    background: solid_background(
+                                        cx.theme().colors().debugger_accent.opacity(0.16),
+                                    ),
+                                    border: None,
+                                    include_gutter: false,
+                                    type_id: None,
+                                });
+                        } else {
                             active_rows.entry(*display_row).or_default().breakpoint = true;
                         }
+                    }
+
+                    // A rendered comment has no line of its own to number or fold.
+                    let rendered_comment_rows = self
+                        .editor
+                        .read(cx)
+                        .rendered_doc_comment_rows(snapshot.buffer_snapshot());
+                    let mut replaced_line_numbers = row_infos
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, row_info)| {
+                            row_info
+                                .buffer_row
+                                .is_some_and(|row| rendered_comment_rows.contains(&row))
+                        })
+                        .map(|(ix, _)| DisplayRow(start_row.0 + ix as u32))
+                        .collect::<HashSet<_>>();
+                    if gutter_dimensions.line_numbers_lead
+                        && snapshot
+                            .show_breakpoints
+                            .unwrap_or(EditorSettings::get_global(cx).gutter.breakpoints)
+                    {
+                        replaced_line_numbers.extend(breakpoint_rows.keys().copied());
+                        replaced_line_numbers.extend(
+                            self.editor
+                                .read(cx)
+                                .gutter_hover_button
+                                .0
+                                .filter(|phantom| phantom.is_active)
+                                .map(|phantom| phantom.display_row),
+                        );
                     }
 
                     let gutter = Gutter {
@@ -9255,6 +9504,7 @@ impl Element for EditorElement {
                         &gutter,
                         &active_rows,
                         current_selection_head,
+                        &replaced_line_numbers,
                         window,
                         cx,
                     );
@@ -9879,7 +10129,7 @@ impl Element for EditorElement {
                         cx,
                     );
 
-                    let test_indicators = if gutter_settings.runnables {
+                    let mut test_indicators = if gutter_settings.runnables {
                         self.layout_run_indicators(
                             &gutter,
                             &run_indicator_rows,
@@ -9911,7 +10161,9 @@ impl Element for EditorElement {
                         .show_breakpoints
                         .unwrap_or(gutter_settings.breakpoints);
 
-                    breakpoint_rows.retain(|k, _| !run_indicator_rows.contains(k));
+                    if !gutter_dimensions.line_numbers_lead {
+                        breakpoint_rows.retain(|k, _| !run_indicator_rows.contains(k));
+                    }
                     let mut breakpoints = if show_breakpoints {
                         self.layout_breakpoints(&gutter, &breakpoint_rows, window, cx)
                     } else {
@@ -9928,7 +10180,8 @@ impl Element for EditorElement {
 
                     if let Some(row) = gutter_hover_button
                         && !breakpoint_rows.contains_key(&row)
-                        && !run_indicator_rows.contains(&row)
+                        && (gutter_dimensions.line_numbers_lead
+                            || !run_indicator_rows.contains(&row))
                         && !bookmark_rows.contains(&row)
                         && (show_bookmarks || show_breakpoints)
                     {
@@ -9939,11 +10192,20 @@ impl Element for EditorElement {
                         );
                     }
 
+                    if gutter_dimensions.line_numbers_lead && self.editor.read(cx).gutter_hovered {
+                        test_indicators
+                            .extend(self.layout_doc_comment_toggles(&gutter, window, cx));
+                    }
+
                     let git_gutter_width = Self::gutter_strip_width(line_height, cx)
                         + gutter_dimensions
                             .git_blame_entries_width
                             .unwrap_or_default();
-                    let available_width = gutter_dimensions.left_padding - git_gutter_width;
+                    let available_width = if gutter_dimensions.trailing_buttons_width > px(0.) {
+                        gutter_dimensions.trailing_buttons_width
+                    } else {
+                        gutter_dimensions.left_padding - git_gutter_width
+                    };
 
                     let max_line_number_length = self
                         .editor
@@ -10015,6 +10277,15 @@ impl Element for EditorElement {
                         );
 
                         self.layout_blame_popover(&snapshot, &hitbox, line_height, window, cx);
+                        self.layout_fold_preview(
+                            &snapshot,
+                            &hitbox,
+                            &gutter_dimensions,
+                            scroll_position,
+                            line_height,
+                            window,
+                            cx,
+                        );
                     }
 
                     let mouse_context_menu = self.layout_mouse_context_menu(
@@ -12024,6 +12295,8 @@ mod tests {
             width: px(30.0),
             margin: Pixels::ZERO,
             git_blame_entries_width: None,
+            line_numbers_lead: false,
+            trailing_buttons_width: Pixels::ZERO,
         };
         const EMPTY_ROW_INFO: RowInfo = RowInfo {
             buffer_id: None,
@@ -13164,7 +13437,7 @@ mod tests {
         let (_, wide_state) = cx.draw(Default::default(), size(px(520.), px(260.)), |_, _| {
             EditorElement::new(&editor, style.clone())
         });
-        let (_, narrow_state) = cx.draw(Default::default(), size(px(140.), px(260.)), |_, _| {
+        let (_, narrow_state) = cx.draw(Default::default(), size(px(180.), px(260.)), |_, _| {
             EditorElement::new(&editor, style.clone())
         });
 
@@ -13213,6 +13486,7 @@ mod tests {
                     &test_gutter(line_height, &snapshot),
                     &BTreeMap::default(),
                     Some(DisplayRow(0)),
+                    &HashSet::default(),
                     window,
                     cx,
                 )
@@ -13292,6 +13566,7 @@ mod tests {
                     &gutter,
                     &BTreeMap::default(),
                     Some(DisplayRow(0)),
+                    &HashSet::default(),
                     window,
                     cx,
                 )
@@ -13353,6 +13628,7 @@ mod tests {
                     &test_gutter(line_height, &snapshot),
                     &BTreeMap::default(),
                     Some(DisplayRow(3)),
+                    &HashSet::default(),
                     window,
                     cx,
                 )
@@ -13410,6 +13686,7 @@ mod tests {
                     &test_gutter(line_height, &snapshot),
                     &BTreeMap::default(),
                     Some(DisplayRow(0)),
+                    &HashSet::default(),
                     window,
                     cx,
                 )
@@ -13453,6 +13730,7 @@ mod tests {
                     },
                     &BTreeMap::from_iter([(DisplayRow(0), LineHighlightSpec::default())]),
                     Some(DisplayRow(0)),
+                    &HashSet::default(),
                     window,
                     cx,
                 )

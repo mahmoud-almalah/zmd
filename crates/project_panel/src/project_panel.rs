@@ -662,6 +662,7 @@ struct ItemColors {
     hover: Hsla,
     drag_over: Hsla,
     marked: Hsla,
+    unfocused_marked: Hsla,
     focused: Hsla,
 }
 
@@ -680,6 +681,7 @@ fn get_item_color(is_sticky: bool, cx: &App) -> ItemColors {
             colors.element_hover
         },
         marked: colors.element_selected,
+        unfocused_marked: colors.element_hover,
         focused: colors.panel_focused_border,
         drag_over: colors.drop_target_background,
     }
@@ -6228,14 +6230,19 @@ impl ProjectPanel {
         let depth = details.depth;
         let worktree_id = details.worktree_id;
 
-        let bg_color = if is_marked || is_active {
+        let marked_color = if self.focus_handle.contains_focused(window, cx) {
             item_colors.marked
+        } else {
+            item_colors.unfocused_marked
+        };
+        let bg_color = if is_marked || is_active {
+            marked_color
         } else {
             item_colors.default
         };
 
         let bg_hover_color = if is_marked || is_active {
-            item_colors.marked
+            marked_color
         } else {
             item_colors.hover
         };
@@ -6350,7 +6357,9 @@ impl ProjectPanel {
                 },
             )
             .cursor_pointer()
-            .rounded_none()
+            .h(rems_from_px(22_f32))
+            .mx(px(6.))
+            .rounded(px(6.))
             .bg(bg_color)
             .border_1()
             .border_r_2()
@@ -7325,8 +7334,13 @@ impl ProjectPanel {
         let reserves_chevron_slot =
             chevron.is_none() && folder_indicator.shows_chevron() && folder_indicator.shows_icon();
 
+        let label_git_status = if entry.is_dir() {
+            GitSummary::default()
+        } else {
+            git_status
+        };
         let filename_text_color =
-            entry_git_aware_label_color(git_status, entry.is_ignored, is_marked);
+            entry_git_aware_label_color(label_git_status, entry.is_ignored, is_marked);
 
         let is_cut = self
             .clipboard
@@ -7705,6 +7719,15 @@ impl ProjectPanel {
                             .color(Color::Muted),
                     ),
             )
+            .child(div().flex_1())
+            .child(
+                IconButton::new("project-panel-select-opened-file", IconName::Crosshair)
+                    .icon_size(IconSize::Small)
+                    .tooltip(Tooltip::text("Select Opened File"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.select_opened_file(window, cx);
+                    })),
+            )
             .child(
                 h_flex()
                     .gap_0p5()
@@ -7738,15 +7761,30 @@ impl ProjectPanel {
                             .icon_size(IconSize::Small)
                             .tooltip(Tooltip::text("Hide"))
                             .on_click(cx.listener(|this, _, window, cx| {
+                                // Toggling the dock updates this panel, so it has to wait until this
+                                // update is over.
                                 let position = Panel::position(this, window, cx);
-                                this.workspace
-                                    .update(cx, |workspace, cx| {
-                                        workspace.toggle_dock(position, window, cx);
-                                    })
-                                    .log_err();
+                                let workspace = this.workspace.clone();
+                                window.defer(cx, move |window, cx| {
+                                    workspace
+                                        .update(cx, |workspace, cx| {
+                                            workspace.toggle_dock(position, window, cx);
+                                        })
+                                        .log_err();
+                                });
                             })),
                     ),
             )
+    }
+
+    fn select_opened_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.project.clone();
+        let Some(entry_id) = project.read(cx).active_entry() else {
+            return;
+        };
+        window.focus(&self.focus_handle, cx);
+        self.reveal_entry(project, entry_id, false, window, cx)
+            .log_err();
     }
 
     fn render_panel_content(

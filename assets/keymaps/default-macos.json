@@ -154,6 +154,7 @@
     "context": "Editor && mode == full",
     "use_key_equivalents": true,
     "bindings": {
+      "ctrl-alt-q": "editor::ToggleRenderedView",
       "shift-enter": "editor::Newline",
       "enter": "editor::Newline",
       "cmd-enter": "editor::NewlineBelow",

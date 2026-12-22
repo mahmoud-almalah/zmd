@@ -1395,6 +1395,7 @@ impl Render for PanelButtons {
 
         let dock_entity = self.dock.clone();
         let workspace = dock.workspace.clone();
+        let vertical = self.vertical;
         let mut buttons: Vec<_> = dock
             .panel_entries
             .iter()
@@ -1524,12 +1525,19 @@ impl Render for PanelButtons {
                         })
                         .anchor(menu_anchor)
                         .attach(menu_attach)
-                        .trigger(move |is_active, _window, _cx| {
+                        .trigger(move |is_active, _window, cx| {
                             // Include active state in element ID to invalidate the cached
                             // tooltip when panel state changes (e.g., via keyboard shortcut)
                             let button = IconButton::new((name, is_active_button as u64), icon)
                                 .icon_size(IconSize::Small)
                                 .toggle_state(is_active_button)
+                                .when(vertical, |button| {
+                                    button
+                                        .icon_size(IconSize::Medium)
+                                        .size(ButtonSize::Medium)
+                                        .selected_style(ButtonStyle::Transparent)
+                                        .selected_icon_color(Color::Default)
+                                })
                                 .tab_index(0isize)
                                 .aria_label(icon_tooltip)
                                 .on_click({
@@ -1544,6 +1552,15 @@ impl Render for PanelButtons {
                                         Tooltip::for_action(tooltip.clone(), &*action, cx)
                                     })
                                 });
+
+                            // The strip shares the button's filled color, so the open
+                            // tool window needs a lighter backdrop to stand out.
+                            let button = div()
+                                .rounded_md()
+                                .when(vertical && is_active_button, |this| {
+                                    this.bg(cx.theme().colors().element_active)
+                                })
+                                .child(button);
 
                             div().relative().child(button).when_some(
                                 icon_label

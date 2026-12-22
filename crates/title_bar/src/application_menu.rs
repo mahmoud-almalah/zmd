@@ -191,7 +191,7 @@ impl ApplicationMenu {
                     .trigger_with_tooltip(
                         IconButton::new(
                             SharedString::from(format!("{}-menu-trigger", menu_name)),
-                            ui::IconName::Menu,
+                            ui::IconName::EllipsisVertical,
                         )
                         .style(ButtonStyle::Subtle)
                         .icon_size(IconSize::Small)

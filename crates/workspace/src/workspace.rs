@@ -10493,7 +10493,7 @@ impl Render for Workspace {
                             .child(
                                 v_flex()
                                     .h_full()
-                                    .w(px(32.))
+                                    .w(px(36.))
                                     .flex_none()
                                     .py_2()
                                     .items_center()
@@ -10907,7 +10907,7 @@ impl Render for Workspace {
                             .child(
                                 v_flex()
                                     .h_full()
-                                    .w(px(32.))
+                                    .w(px(36.))
                                     .flex_none()
                                     .py_2()
                                     .items_center()
